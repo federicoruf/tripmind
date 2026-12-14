@@ -24,8 +24,8 @@ for (const marker of itineraryMarkers) {
 }
 
 // Remove trailing markers
-cleaned = cleaned.replace(/([\-*#]|\*\*\*)+\s*$/g, '').trim();
-cleaned = cleaned.replace(/\n\s*[\-*#]\s*$/g, '').trim();
+cleaned = cleaned.replace(/([-*#]|\*\*\*)+\s*$/g, '').trim();
+cleaned = cleaned.replace(/\n\s*[-*#]\s*$/g, '').trim();
 
 // Extract summary part
 const summaryTitles = [
@@ -94,8 +94,8 @@ for (const marker of itineraryMarkers) {
   }
 }
 
-cleaned2 = cleaned2.replace(/([\-*#]|\*\*\*)+\s*$/g, '').trim();
-cleaned2 = cleaned2.replace(/\n\s*[\-*#]\s*$/g, '').trim();
+cleaned2 = cleaned2.replace(/([-*#]|\*\*\*)+\s*$/g, '').trim();
+cleaned2 = cleaned2.replace(/\n\s*[-*#]\s*$/g, '').trim();
 
 for (const title of summaryTitles) {
   if (cleaned2.includes(title)) {
