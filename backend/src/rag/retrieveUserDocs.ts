@@ -23,12 +23,13 @@ class NoopEmbeddingFunction implements EmbeddingFunction {
   }
 }
 
+// Read-only access: Chroma Cloud rejects getOrCreateCollection since
+// 2026-12-07 (it counts as a write). The collection is created on upload.
 async function getCollection() {
   const client = getChromaClient();
-  return client.getOrCreateCollection({
+  return client.getCollection({
     name: USER_DOCS_COLLECTION_NAME,
     embeddingFunction: new NoopEmbeddingFunction(),
-    metadata: { "hnsw:space": "cosine" },
   });
 }
 

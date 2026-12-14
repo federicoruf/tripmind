@@ -4,6 +4,7 @@ import { retrieveUserContext } from "../rag/retrieveUserDocs";
 import { buildAugmentedPrompt, type PromptChunk } from "../utils/buildAugmentedPrompt";
 import { resolveToolData } from "./toolLoop";
 import { DEFAULT_MAX_DISTANCE } from "../constans";
+import { logWarn } from "../utils/logger";
 
 /**
  * Arma el prompt final (RAG + tool data) listo para pasarle a generateContent
@@ -28,16 +29,29 @@ export interface FinalPrompt {
   usedPrivate: boolean;
 }
 
+export function settledOrEmpty<T>(result: PromiseSettledResult<T[]>, label: string): T[] {
+  if (result.status === "fulfilled") return result.value;
+  logWarn("service:promptBuilder", `Falló la búsqueda RAG en ${label}; se sigue sin ese contexto`, {
+    error: result.reason instanceof Error ? result.reason.message : String(result.reason),
+  });
+  return [];
+}
+
 export async function buildFinalPrompt(
   prompt: string,
   trace: LangfuseObservation,
   userId: string,
 ): Promise<FinalPrompt> {
     const toolData = await resolveToolData(prompt, trace);
-    const [userRaw, guideChunks] = await Promise.all([
+    // RAG is an enhancement: if the vector store fails, the itinerary is
+    // still generated from tools and model knowledge instead of failing the
+    // whole request. Each search fails independently.
+    const [userResult, guideResult] = await Promise.allSettled([
       retrieveUserContext(userId, prompt, { topK: 4, maxDistance: DEFAULT_MAX_DISTANCE }),
       retrieveContext(prompt, { topK: 4, maxDistance: DEFAULT_MAX_DISTANCE }),
     ]);
+    const userRaw = settledOrEmpty(userResult, "documentos del usuario");
+    const guideChunks = settledOrEmpty(guideResult, "guías públicas");
     const userChunks: PromptChunk[] = userRaw.map((c) => ({ ...c, privado: true }));
     const chunks: PromptChunk[] = [...userChunks, ...guideChunks];
     return {
