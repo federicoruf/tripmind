@@ -8,6 +8,7 @@
 [![LangGraph](https://img.shields.io/badge/LangGraph-1C3C3C?logo=langchain&logoColor=white)](#tech-stack)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)](#tech-stack)
 [![Gemini](https://img.shields.io/badge/Gemini-8E75B2?logo=googlegemini&logoColor=white)](#tech-stack)
+[![Groq](https://img.shields.io/badge/Groq-F55036?logoColor=white)](#tech-stack)
 
 **Live demo:** [mytripmind-io.web.app](https://mytripmind-io.web.app)
 *(the backend runs on Render's free tier, so the first request may take ~30–60 s while it wakes up)*
@@ -25,7 +26,7 @@ To build it, TripMind uses four sources and labels each activity with the one it
 | 🗂️ **Your own documents** | Upload PDFs, Markdown or text notes. They're searched with private, encrypted RAG. |
 | 📚 **Curated travel guides** | Shared guides, searched with public RAG. |
 | 🌦️ **Live data** | Weather (OpenWeatherMap) and places (Geoapify), fetched through LLM tool calling. |
-| 🧠 **Model knowledge** | Gemini fills the gaps and says that it did. |
+| 🧠 **Model knowledge** | The model fills the gaps and says that it did. |
 
 Other features:
 
@@ -40,13 +41,15 @@ I built TripMind end to end as a production-style LLM application, not a prompt 
 
 **LLM orchestration and reliability**
 - A **planner → validator graph** built with LangGraph. A second LLM pass reviews each itinerary and can send it back to the planner with feedback, up to 2 retries. If none passes, the best attempt is returned.
-- **Structured output that is checked twice:** Gemini `responseSchema` at generation time, then **Zod** validation before anything reaches the client.
-- A **tool-calling loop** (`get_weather`, `get_places`) with a hard cap on iterations, so the model can't chain tool calls without limit.
-- **Retries with backoff** for transient Gemini errors.
+- **Two free LLM providers:** Gemini generates all text; an OpenAI-compatible fallback (Groq) takes over the same request when Gemini still fails after its retries (rate limit, daily quota, server or network error). Neither charges: at their limits they fail with a typed error.
+- **Structured output that is checked twice:** one JSON Schema sent to both providers at generation time, then **Zod** validation before anything reaches the client.
+- **One extraction call instead of a tool loop:** the model extracts city, dates and interests once, and the code calls `get_weather` and `get_places` directly.
+- **Few calls per request:** 5 model calls when the first plan passes, 7 with one validator retry. The trip context (tool data and RAG) is built once and reused on retries, one query embedding serves both collections, and the planner writes the history summary itself.
+- **Retries with backoff** (at most 3 attempts and 15 seconds of waiting per provider) and **typed stream errors** (`rate_limited`, `quota_exhausted`, `budget_exhausted`, `unexpected`), with a "Volver a intentar" button when retrying can help.
 
 **Cost control**
-- A per-call **output-token ceiling** for each call type (planner, validator, tool loop, memory, image).
-- A configurable **USD budget cap** (`GEMINI_MAX_BUDGET_USD`) plus per-request cost logging.
+- A per-call **output-token ceiling** for each call type (planner, validator, trip extraction, memory, image).
+- A configurable **USD budget cap** shared by both providers (`LLM_MAX_BUDGET_USD`) plus per-call cost logging with the model that answered.
 - Character caps on RAG context and tool results, so the prompt can't grow without limit.
 
 **Retrieval-augmented generation**
@@ -95,7 +98,7 @@ I built TripMind end to end as a production-style LLM application, not a prompt 
 │       ▲            │ rejected        │
 │       └────────────┘ (max 2 retries) │
 │        │                             │
-│        ├─ Gemini tool loop           │
+│        ├─ trip extraction (1 call)   │
 │        │    get_weather · get_places │
 │        ├─ RAG retrieval              │
 │        │    public guides            │
@@ -107,7 +110,8 @@ I built TripMind end to end as a production-style LLM application, not a prompt 
         │
         ├── PostgreSQL (Neon)  user_memory, user_documents, user_itineraries
         ├── ChromaDB           embeddings (public guides + encrypted user chunks)
-        └── Gemini             generation, embeddings, image identification, eval judge
+        ├── Gemini             text generation (primary), embeddings, image identification, eval judge
+        └── Groq               text-generation fallback (optional, OpenAI-compatible)
 
 GitHub Actions (daily) ── POST /internal/cleanup ──► remove expired documents and itineraries
 ```
@@ -115,8 +119,8 @@ GitHub Actions (daily) ── POST /internal/cleanup ──► remove expired do
 ### What happens when you ask for an itinerary
 
 1. The request is authenticated, and `userId` is taken from the JWT.
-2. The **planner** node builds the prompt from three things: the user's request, retrieved RAG context (public and private), and the user's stored travel memory. Gemini may call the weather and places tools.
-3. Gemini returns JSON that must match the itinerary schema. The **validator** node either accepts it or sends it back with reasons.
+2. On its first pass, the **planner** node builds the trip context once: one call extracts city, dates and interests, the code fetches weather and places, and one query embedding retrieves RAG context (public and private). A retry reuses this context.
+3. The planner prompt combines the request, that context and the user's stored travel memory. The model (Gemini, or Groq as fallback) returns JSON that must match the itinerary schema, including a short `summary` for the history. The **validator** node either accepts it or sends it back with reasons.
 4. The final itinerary is streamed to the client over SSE, day by day. Each activity has a `source`.
 5. The itinerary is saved to history, and the user's travel memory is updated from the original prompt.
 
@@ -128,11 +132,11 @@ The original file is never stored. Its text is extracted, chunked and embedded. 
 
 | Area | Technology |
 | --- | --- |
-| LLM | Google Gemini (`@google/genai`): generation, embeddings, vision |
+| LLM | Google Gemini (`@google/genai`): text generation, embeddings, vision. Groq (OpenAI-compatible API over `fetch`): text fallback |
 | Orchestration | LangGraph (planner + validator nodes) |
 | Backend | Node.js, Express 5, TypeScript |
 | Frontend | React 19, Vite, Auth0 React SDK |
-| Validation | Zod + Gemini `responseSchema` |
+| Validation | Zod + JSON Schema structured output (both providers) |
 | Vector store | ChromaDB (Chroma Cloud in production) |
 | Relational DB | PostgreSQL on Neon (`pg`) |
 | Auth | Auth0 (SPA + JWT-protected API) |
@@ -149,12 +153,13 @@ tripmind/
 ├── backend/
 │   ├── src/
 │   │   ├── index.ts           # Express app and route registration
+│   │   ├── llm/               # generateText (Gemini → Groq fallback), providers, error classification
 │   │   ├── orchestrator/      # LangGraph graph, state, planner and validator nodes
 │   │   ├── routes/            # itinerary, itineraryHistory, documents, image, internal
-│   │   ├── services/          # itinerary generation, tool loop, prompts, history, cleanup
+│   │   ├── services/          # itinerary generation, trip context, prompts, history, cleanup
 │   │   ├── rag/               # ingest, extract, chunk, embed, retrieve (public + private)
-│   │   ├── tools/             # get_weather / get_places declarations and implementations
-│   │   ├── schemas/           # Gemini response schemas + Zod validators
+│   │   ├── tools/             # get_weather / get_places implementations
+│   │   ├── schemas/           # JSON Schemas for the LLM output + Zod validators
 │   │   ├── middleware/        # Auth0 JWT check
 │   │   ├── eval/              # golden dataset + LLM-as-judge runner
 │   │   └── utils/             # SSE, crypto, cost logging, retries, logging
@@ -213,7 +218,9 @@ Fill in `.env`:
 
 | Variable | Purpose |
 | --- | --- |
-| `GEMINI_API_KEY` | LLM, embeddings, eval judge |
+| `GEMINI_API_KEY` | Text generation, embeddings, image identification, eval judge |
+| `GEMINI_MODEL` | Gemini model |
+| `GRK_API_KEY` | Optional text fallback (Groq, free); empty means Gemini only |
 | `OPENWEATHER_API_KEY` | `get_weather` tool |
 | `GEOAPIFY_API_KEY` | `get_places` tool |
 | `DATABASE_URL` | PostgreSQL connection used by the app |
@@ -224,7 +231,7 @@ Fill in `.env`:
 | `CRON_SECRET` | Protects `POST /internal/cleanup` |
 | `FRONTEND_URL` | CORS origin (`http://localhost:5173` locally) |
 
-Optional variables: `PORT` (default `3000`), `GEMINI_MODEL`, `GEMINI_MAX_BUDGET_USD`, `DEBUG_RAG`, the Langfuse keys, and `CHROMA_API_KEY` / `CHROMA_TENANT` / `CHROMA_DATABASE` for Chroma Cloud. Without the Chroma variables, the backend uses `localhost:8000`.
+Optional variables: `PORT` (default `3000`), `GRK_BASE_URL` / `GRK_MODEL` (fallback endpoint and model, Groq by default), `LLM_MAX_BUDGET_USD` (default 5; the legacy `GEMINI_MAX_BUDGET_USD` is still read), `DEBUG_RAG`, the Langfuse keys, and `CHROMA_API_KEY` / `CHROMA_TENANT` / `CHROMA_DATABASE` for Chroma Cloud. Without the Chroma variables, the backend uses `localhost:8000`.
 
 To generate secrets:
 

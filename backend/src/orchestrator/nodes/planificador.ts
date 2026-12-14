@@ -8,6 +8,7 @@
 // anterior), le agrega al prompt las correcciones pedidas.
 
 import { generateItinerary } from "../../services/itinerary";
+import { buildTripContext } from "../../services/promptBuilder";
 import { OrchestratorStateType } from "../state";
 import { logStep } from "../../utils/logger";
 
@@ -25,7 +26,15 @@ export async function planificadorNode(
     ? construirPromptDeCorreccion(state.prompt, state.validation!.motivos)
     : state.prompt;
 
+  // Built from the ORIGINAL prompt on the first pass only (the correction
+  // text does not change the destination, dates or interests).
+  const tripContext = state.tripContext ?? (await buildTripContext(state.prompt, state.userId));
+  logStep("orchestrator:planificador", "Contexto del viaje", {
+    reutilizado: state.tripContext !== null,
+  });
+
   const itinerary = await generateItinerary(promptParaGemini, state.userId, {
+    tripContext,
     // El prompt original (limpio) es el que se guarda en la memoria de
     // preferencias del usuario, nunca el prompt de corrección.
     promptOriginal: state.prompt,
@@ -43,6 +52,7 @@ export async function planificadorNode(
 
   return {
     itinerary,
+    tripContext,
     intentos: state.intentos + 1,
   };
 }

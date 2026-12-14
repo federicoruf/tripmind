@@ -6,6 +6,7 @@
 import { test, describe, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { pool } from "../db";
+import { historySummary, MAX_SUMMARY_LENGTH } from "./itinerary";
 import {
   saveItinerary,
   listItineraries,
@@ -47,6 +48,19 @@ describe("itineraryHistory service", () => {
       assert.equal(result?.prompt, "3 days in Lisbon");
       assert.equal(result?.summary, "Lisbon, 3 days, cultural");
       assert.ok(result?.itineraryJson);
+    });
+
+    test("stores a summary of at most 500 characters (planner summary or prompt fallback)", async () => {
+      for (const summary of ["a".repeat(800), undefined]) {
+        const saved = await saveItinerary(
+          TEST_USER_ID,
+          "b".repeat(800),
+          historySummary(summary, "b".repeat(800)),
+          JSON.stringify({ days: [{ day: 1, title: "Day 1" }] }),
+        );
+        assert.ok(saved !== null);
+        assert.equal(saved?.summary.length, MAX_SUMMARY_LENGTH);
+      }
     });
 
     test("saves multiple itineraries for the same user", async () => {

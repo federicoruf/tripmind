@@ -10,7 +10,8 @@ import { startActiveObservation, propagateAttributes } from "@langfuse/tracing";
 import { imageIdentifySchema } from "../schemas/imageIdentifySchema";
 import { ImageIdentifySchema, ImageIdentifyResult } from "../schemas/imageIdentifySchema.zod";
 import { logRequestCost, assertBudgetOk } from "../utils/costLogger";
-import { conReintento } from "../utils/geminiRetry";
+import { withRetry } from "../utils/llmRetry";
+import { fromGeminiUsage } from "../llm/usage";
 import { MAX_OUTPUT_TOKENS_IMAGE_IDENTIFY } from "../constans";
 import { logStep, logError } from "../utils/logger";
 
@@ -41,14 +42,14 @@ export async function identifyPlace(
 
       // Observación de tipo "generation": acá es donde Langfuse muestra
       // tokens y costo (el span padre "identify-place" no los calcula por
-      // sí solo). Mismo patrón que "tool-loop-decision-N" en toolLoop.ts.
+      // sí solo). Same pattern as the generations in llm/textGeneration.ts.
       const generation = trace.startObservation(
         "identify-place-generation",
         { model: process.env.GEMINI_MODEL!, input: { mimeType } },
         { asType: "generation" },
       );
 
-      const response = await conReintento(() =>
+      const response = await withRetry(() =>
         ai.models.generateContent({
           model: process.env.GEMINI_MODEL!,
           contents: [
@@ -82,8 +83,9 @@ export async function identifyPlace(
       })
       .end();
 
-      if (response.usageMetadata) {
-        logRequestCost(process.env.GEMINI_MODEL!, "identify-place", response.usageMetadata);
+      const usage = fromGeminiUsage(response.usageMetadata);
+      if (usage) {
+        logRequestCost(process.env.GEMINI_MODEL!, "identify-place", usage);
       }
 
       let parsed: ImageIdentifyResult;

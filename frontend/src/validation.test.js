@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
+import { Buffer } from "node:buffer";
 
 // Test de validación básica sin depender de imports TypeScript
 // Esto valida que las constantes y lógicas básicas sean correctas

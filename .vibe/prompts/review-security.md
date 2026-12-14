@@ -6,3 +6,4 @@ Rules:
 
 Output format, one finding per line:
 [SECURITY][SEC-N][high|medium|low] file:line: problem
+If there are no findings, reply: "No findings."

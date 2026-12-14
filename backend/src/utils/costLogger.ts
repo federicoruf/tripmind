@@ -1,99 +1,106 @@
-import { GenerateContentResponseUsageMetadata } from "@google/genai";
+// utils/costLogger.ts
+//
+// In-memory cost log and USD budget cap shared by every LLM call
+// (Gemini and the fallback). The budget is per process: a restart resets it.
+
+import { LlmError } from "../llm/llmErrors";
 
 type ModelPricing = {
-  input: number; // $ por 1M tokens de input
-  cachedInput?: number; // $ por 1M tokens cacheados
-  output: number; // $ por 1M tokens de output
+  input: number; // USD per 1M input tokens
+  cachedInput?: number; // USD per 1M cached input tokens
+  output: number; // USD per 1M output tokens
 };
 
-// Precios oficiales: https://ai.google.dev/gemini-api/docs/pricing
-// (verificar de tanto en tanto, cambian)
+// Prices change: check them from time to time.
+// Gemini: https://ai.google.dev/gemini-api/docs/pricing
+// Fallback (Groq free tier): no charge, so its models are priced at 0. A
+// paid fallback provider needs its real price here.
 const PRICING: Record<string, ModelPricing> = {
   "gemini-3.1-flash-lite": { input: 0.25, output: 1.5 },
   "gemini-2.5-flash": { input: 0.3, cachedInput: 0.075, output: 2.5 },
   "gemini-2.5-flash-lite": { input: 0.1, output: 0.4 },
   "gemini-2.5-pro": { input: 1.25, output: 10.0 },
+  "openai/gpt-oss-120b": { input: 0, output: 0 },
+  "openai/gpt-oss-20b": { input: 0, output: 0 },
 };
 
-export interface GeminiUsage {
-  promptTokenCount: number;
-  candidatesTokenCount: number;
-  cachedContentTokenCount?: number;
-  totalTokenCount?: number;
-}
+// Provider-neutral token usage. Same shape as Langfuse `usageDetails`.
+export type TokenUsage = {
+  input: number;
+  output: number;
+  total: number;
+};
 
 export interface RequestCostLog {
   timestamp: string;
   model: string;
-  route: string; // ej: "generate-itinerary", "stream-itinerary"
-  usage: GenerateContentResponseUsageMetadata;
+  route: string; // e.g. "planner", "identify-place"
+  usage: TokenUsage;
   costUsd: number;
 }
 
 const logs: RequestCostLog[] = [];
 
-// --- Presupuesto ---
-// Se lee en cada chequeo (no una sola vez al cargar el módulo) para poder
-// testearlo con distintos valores y permitir cambiarlo en runtime sin reiniciar.
-function getMaxBudget(): number {
-  return Number(process.env.GEMINI_MAX_BUDGET_USD) || 5; // $5 por defecto
-}
-const WARN_THRESHOLD_RATIO = 0.8; // avisa al llegar al 80% del presupuesto
+const DEFAULT_MAX_BUDGET_USD = 5;
+const WARN_THRESHOLD_RATIO = 0.8; // warn once at 80% of the budget
 
-let avisoYaEmitido = false; // para no spamear el warning en cada llamada
+// Read on every check (not once at load) so tests and runtime changes work.
+// LLM_MAX_BUDGET_USD replaces GEMINI_MAX_BUDGET_USD; the old name is still
+// read during the transition so production does not fall back to the default.
+function getMaxBudget(): number {
+  const raw = process.env.LLM_MAX_BUDGET_USD ?? process.env.GEMINI_MAX_BUDGET_USD;
+  if (raw === undefined || raw.trim() === "") return DEFAULT_MAX_BUDGET_USD;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : DEFAULT_MAX_BUDGET_USD;
+}
+
+let warningAlreadyLogged = false;
 
 /**
- * Chequea el gasto acumulado contra el presupuesto configurado.
- * - Tira error si ya se superó el presupuesto (para cortar antes de la
- *   siguiente llamada a Gemini y no seguir gastando).
- * - Loguea un warning una sola vez al cruzar el 80%.
+ * Checks the accumulated cost against the budget.
+ * - Throws LlmError("budget_exhausted") when the budget is reached, so the
+ *   next provider call is never made.
+ * - Logs a warning once when 80% of the budget is crossed.
  *
- * Llamar ANTES de cada llamada a Gemini (no alcanza con llamarlo después de
- * loguear el costo, porque para entonces la llamada ya se pagó).
+ * Call it BEFORE each provider call: after the call, it is already paid.
  */
 export function assertBudgetOk(): void {
   const total = getTotalCost();
   const maxBudget = getMaxBudget();
 
   if (total >= maxBudget) {
-    throw new Error(
-      `Presupuesto de Gemini agotado: $${total.toFixed(4)} de $${maxBudget} usados. ` +
-        `No se realizan más llamadas.`,
+    throw new LlmError(
+      "budget_exhausted",
+      `LLM budget exhausted: $${total.toFixed(4)} of $${maxBudget} used. No more calls are made.`,
     );
   }
 
-  if (!avisoYaEmitido && total >= maxBudget * WARN_THRESHOLD_RATIO) {
-    avisoYaEmitido = true;
+  if (!warningAlreadyLogged && total >= maxBudget * WARN_THRESHOLD_RATIO) {
+    warningAlreadyLogged = true;
     console.warn(
-      `[costLogger] Aviso: se alcanzó el ${(WARN_THRESHOLD_RATIO * 100).toFixed(0)}% ` +
-        `del presupuesto ($${total.toFixed(4)} de $${maxBudget}).`,
+      `[costLogger] Warning: ${(WARN_THRESHOLD_RATIO * 100).toFixed(0)}% of the LLM budget reached ` +
+        `($${total.toFixed(4)} of $${maxBudget}).`,
     );
   }
 }
 
-// Solo para tests: resetea el estado del aviso entre casos.
-export function _resetAvisoParaTests(): void {
-  avisoYaEmitido = false;
+// Tests only: resets the one-time warning between cases.
+export function _resetWarningForTests(): void {
+  warningAlreadyLogged = false;
 }
 
-export function logRequestCost(
-  model: string,
-  route: string,
-  usage: GenerateContentResponseUsageMetadata,
-): RequestCostLog {
-  const p = PRICING[model];
-  if (!p) {
-    console.warn(
-      `[costLogger] Modelo desconocido: ${model}, no se calcula costo.`,
-    );
+export function hasPricing(model: string): boolean {
+  return model in PRICING;
+}
+
+export function logRequestCost(model: string, route: string, usage: TokenUsage): RequestCostLog {
+  const pricing = PRICING[model];
+  if (!pricing) {
+    console.warn(`[costLogger] Unknown model: ${model}, cost is not computed.`);
   }
 
-  const promptTokens = usage?.promptTokenCount ?? 0;
-  const outputTokens = usage?.candidatesTokenCount ?? 0;
-
-  const inputCost = p ? (promptTokens / 1_000_000) * p.input : 0;
-  const outputCost = p ? (outputTokens / 1_000_000) * p.output : 0;
-
+  const inputCost = pricing ? (usage.input / 1_000_000) * pricing.input : 0;
+  const outputCost = pricing ? (usage.output / 1_000_000) * pricing.output : 0;
   const costUsd = inputCost + outputCost;
 
   const entry: RequestCostLog = {
@@ -106,7 +113,7 @@ export function logRequestCost(
 
   logs.push(entry);
   console.log(
-    `[cost] ${route} | ${model} | in=${promptTokens} out=${outputTokens} | $${costUsd.toFixed(6)}`,
+    `[cost] ${route} | ${model} | in=${usage.input} out=${usage.output} | $${costUsd.toFixed(6)}`,
   );
 
   return entry;

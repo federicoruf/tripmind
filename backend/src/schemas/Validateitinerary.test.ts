@@ -92,6 +92,18 @@ describe("validateItinerary — capa estructural (Zod)", () => {
   // Campos requeridos faltantes
   // -------------------------------------------------------------------------
 
+  test("acepta 'summary' ausente (el historial usa el prompt recortado)", () => {
+    const result = validateItinerary(validItinerary);
+    assert.equal(result.success, true);
+    if (result.success) assert.equal(result.data.summary, undefined);
+  });
+
+  test("conserva 'summary' cuando el planificador lo devuelve", () => {
+    const result = validateItinerary({ ...validItinerary, summary: "3 días en Lisboa, comida y cultura" });
+    assert.equal(result.success, true);
+    if (result.success) assert.equal(result.data.summary, "3 días en Lisboa, comida y cultura");
+  });
+
   test("rechaza itinerario sin 'days'", () => {
     const result = validateItinerary({});
     assert.equal(result.success, false);

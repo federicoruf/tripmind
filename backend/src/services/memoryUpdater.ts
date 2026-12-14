@@ -1,9 +1,7 @@
-import { GoogleGenAI } from "@google/genai";
-import { conReintento } from "../utils/geminiRetry";
+import { generateText } from "../llm/textGeneration";
 import { saveMemory } from "../memory";
 import { MAX_OUTPUT_TOKENS_MEMORY } from "../constans";
-
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
+import { logError } from "../utils/logger";
 
 export async function updateUserMemory(
     userId: string,
@@ -22,24 +20,23 @@ export async function updateUserMemory(
       (ej: ritmo de viaje, presupuesto, intereses, restricciones como horarios o
       mascotas). Si no hay nada nuevo relevante, devolvé la memoria actual sin
       cambios. Respondé SOLO con el resumen, sin explicaciones.`;
-  
-      const response = await conReintento(() =>
-        ai.models.generateContent({
-          model: process.env.GEMINI_MODEL!,
-          contents: prompt,
-          config: {
-            systemInstruction: instructionMemoria,
-            maxOutputTokens: MAX_OUTPUT_TOKENS_MEMORY,
-          },
-        }),
+
+      // Gemini first, Groq as fallback (llm/textGeneration.ts).
+      const response = await generateText(
+        {
+          system: instructionMemoria,
+          user: prompt,
+          maxTokens: MAX_OUTPUT_TOKENS_MEMORY,
+        },
+        { callName: "memory-update" },
       );
-  
-      const nuevoResumen = response.text?.trim();
+
+      const nuevoResumen = response.text.trim();
       if (nuevoResumen) {
         await saveMemory(userId, nuevoResumen);
       }
     } catch (err) {
-      // La memoria es un "extra": si falla, no debe romper la respuesta principal
-      console.error("[updateUserMemory] Error actualizando memoria:", err);
+      // Memory is an extra: a failure must never break the main response.
+      logError("services:memoryUpdater", "Error actualizando memoria", err);
     }
   }

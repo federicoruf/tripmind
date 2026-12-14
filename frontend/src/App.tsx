@@ -36,7 +36,7 @@ function App() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [documentToDelete, setDocumentToDelete] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const { days, loading: itineraryLoading, error: itineraryError, outcome, generate } = useItineraryStream();
+  const { days, loading: itineraryLoading, error: itineraryError, outcome, generate, retry } = useItineraryStream();
   const { documents, loading: documentsLoading, error: documentsError, fetchDocuments, deleteDocument } = useUserDocuments();
 
   const handleUploadSuccess = () => {
@@ -121,7 +121,21 @@ function App() {
             </button>
           </div>
 
-          {itineraryError && <div className="error-banner">{itineraryError}</div>}
+          {itineraryError && (
+            <div className="error-banner generation-error" role="alert">
+              <span className="generation-error__message">{itineraryError.message}</span>
+              {itineraryError.retryable && (
+                <button
+                  type="button"
+                  className="generation-error__retry"
+                  onClick={retry}
+                  disabled={itineraryLoading}
+                >
+                  Volver a intentar
+                </button>
+              )}
+            </div>
+          )}
 
           {!itineraryLoading && outcome && (
             <div className={`outcome-banner outcome-banner--${outcome.status}`}>

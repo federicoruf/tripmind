@@ -62,12 +62,43 @@ secret-management systems; do not commit them to the repository.
 | --- | --- |
 | Database | `DATABASE_URL` (Neon) |
 | Auth | `AUTH0_DOMAIN`, `AUTH0_AUDIENCE` |
-| Gemini | `GEMINI_API_KEY`, `GEMINI_MODEL` |
+| Gemini (primary text generation, embeddings, images) | `GEMINI_API_KEY`, `GEMINI_MODEL` |
+| Text fallback (optional, OpenAI-compatible; Groq by default) | `GRK_API_KEY`; optional `GRK_BASE_URL` (default `https://api.groq.com/openai/v1`) and `GRK_MODEL` (default `openai/gpt-oss-120b`) |
+| LLM budget | `LLM_MAX_BUDGET_USD` (optional; falls back to the legacy `GEMINI_MAX_BUDGET_USD`, then 5) |
 | Document security | `DOCS_MASTER_KEY`, `CRON_SECRET` |
-| Observability | `LANGFUSE_*` |
-| Vector storage | Chroma Cloud credentials |
-| External data | Weather and places API credentials |
+| Observability | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST` |
+| Vector storage | `CHROMA_API_KEY`, `CHROMA_TENANT`, `CHROMA_DATABASE` |
+| External data | `OPENWEATHER_API_KEY`, `GEOAPIFY_API_KEY` |
 | HTTP | `FRONTEND_URL`, `PORT` |
+| Debugging | `DEBUG_RAG` (optional; logs raw RAG distances, keep unset in production) |
+
+The backend refuses to start when `GEMINI_API_KEY` or `GEMINI_MODEL` is
+missing or blank. Without `GRK_API_KEY` it starts with no text fallback and
+logs that at startup.
+
+### LLM providers
+
+Both providers run on free tiers: neither charges, and each one fails with
+HTTP 429 when its limit is reached.
+
+- **Text generation** (trip extraction, planner, validator, travel memory)
+  uses Gemini first. When Gemini still fails after its retries (rate limit,
+  daily quota, server error, network error) and `GRK_API_KEY` is set, the same
+  request goes to the OpenAI-compatible fallback. Only an exhausted USD budget
+  stops both at once.
+- **Embeddings and image identification** use Gemini only.
+- **Groq setup:** create the key at https://console.groq.com (no card) and
+  enable **Zero Data Retention** in Settings → Data Controls, because prompts
+  can contain decrypted fragments of users' private documents. Gemini's free
+  tier may use prompts to improve Google's products; see SCRUM-11.
+- **Another fallback provider:** any OpenAI-compatible endpoint works by
+  changing `GRK_BASE_URL`, `GRK_MODEL` and `GRK_API_KEY`. A paid model needs
+  a pricing entry in `backend/src/utils/costLogger.ts`.
+- Each provider attempt is retried at most 3 times with at most 15 seconds of
+  total waiting. The free tiers are small (Gemini: 15 requests per minute per
+  model; Groq: about 30 per minute and 1,000 per day per model, being reduced
+  during 2026), so bursts can end in `rate_limited` and the daily limits in
+  `quota_exhausted`.
 
 `DOCS_MASTER_KEY` must retain its established value so previously encrypted
 user-document chunks remain decryptable. `FRONTEND_URL` must be

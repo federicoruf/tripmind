@@ -1,5 +1,6 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 import { useAuth0 } from "@auth0/auth0-react";
+import { toGenerationError, type GenerationError } from "./generationErrors.js";
 
 interface DayActivity {
   time: string;
@@ -23,12 +24,16 @@ export interface StreamOutcome {
 export function useItineraryStream() {
   const [days, setDays] = useState<DayData[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<GenerationError | null>(null);
+  // The prompt that was actually sent, so "Volver a intentar" resends it even
+  // if the user edited the textarea afterwards.
+  const lastPromptRef = useRef<string | null>(null);
   const [outcome, setOutcome] = useState<StreamOutcome | null>(null);
 
   const { getAccessTokenSilently } = useAuth0();
 
   const generate = useCallback(async (prompt: string) => {
+    lastPromptRef.current = prompt;
     setDays([]);
     setError(null);
     setOutcome(null);
@@ -73,19 +78,9 @@ export function useItineraryStream() {
           if (eventType === "day") {
             setDays((prev) => [...prev, data as DayData]);
           } else if (eventType === "error") {
-            let message = data.message as string;
-            // Si el error trae el detalle de qué días fallaron la
-            // validación Zod, lo sumamos al mensaje (ej: "día 2").
-            if (
-              Array.isArray(data.invalidDays) &&
-              data.invalidDays.length > 0
-            ) {
-              const dias = data.invalidDays
-                .map((d: { index: number }) => d.index + 1)
-                .join(", ");
-              message += ` (día${data.invalidDays.length > 1 ? "s" : ""} ${dias})`;
-            }
-            setError(message);
+            // Message per code; adds the invalid days when the server sends
+            // them (e.g. "día 2"). Days already shown stay on screen.
+            setError(toGenerationError(data));
           } else if (eventType === "done") {
             setOutcome({
               status: data.status,
@@ -101,11 +96,17 @@ export function useItineraryStream() {
       // (ej: excepción inesperada en el backend), no dejamos el botón
       // trabado en "Armando el itinerario…" para siempre.
       setLoading(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Error desconocido");
+    } catch {
+      // Network or fetch failure: nothing reached the server's error
+      // contract, so it is shown as a retryable unexpected error.
+      setError(toGenerationError({ code: "unexpected" }));
       setLoading(false);
     }
   }, []);
 
-  return { days, loading, error, outcome, generate };
+  const retry = useCallback(() => {
+    if (lastPromptRef.current !== null) generate(lastPromptRef.current);
+  }, [generate]);
+
+  return { days, loading, error, outcome, generate, retry };
 }

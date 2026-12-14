@@ -27,7 +27,9 @@ export interface RetrievedChunk {
 
 export async function retrieveContext(
   query: string,
-  options: { topK?: number; maxDistance?: number } = {},
+  // queryVector: the query's embedding when the caller already computed it
+  // (one embedding per request, shared with retrieveUserContext).
+  options: { topK?: number; maxDistance?: number; queryVector?: number[] } = {},
 ): Promise<RetrievedChunk[]> {
   const { topK = 4, maxDistance = DEFAULT_MAX_DISTANCE } = options;
   const client = getChromaClient();
@@ -39,7 +41,7 @@ export async function retrieveContext(
     embeddingFunction: new NoopEmbeddingFunction(),
   });
 
-  const queryVector = await embed(query, "RETRIEVAL_QUERY");
+  const queryVector = options.queryVector ?? (await embed(query, "RETRIEVAL_QUERY"));
 
   const results = await collection.query({
     queryEmbeddings: [queryVector],

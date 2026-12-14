@@ -6,12 +6,13 @@ TripMind es un planificador de viajes conversacional. El usuario describe un via
 
 | Herramienta / técnica | Categoría | Uso en TripMind |
 | --- | --- | --- |
-| Google Gemini (`@google/genai`) | LLM | Genera itinerarios, valida, resume, actualiza la memoria e identifica imágenes |
+| Google Gemini (`@google/genai`) | LLM | Proveedor principal de texto (extracción del viaje, itinerario, validación y memoria), identificación de imágenes y juez de las evals |
+| Groq (API compatible con OpenAI) | LLM | Respaldo gratuito de texto cuando Gemini falla |
 | Gemini Embeddings | Embeddings | Convierte guías, documentos y consultas en vectores |
 | RAG | Técnica | Aporta al prompt contexto de guías públicas y documentos privados |
 | ChromaDB | Base vectorial | Guarda y busca los vectores de guías y documentos de usuario |
 | LangGraph | Orquestación | Grafo planificador → validador con reintentos |
-| Function calling (tools) | Técnica | El modelo decide cuándo pedir clima (`get_weather`) y lugares (`get_places`) |
+| Extracción estructurada + tools | Técnica | Una llamada extrae ciudad, fechas e intereses; el código pide clima (`get_weather`) y lugares (`get_places`) |
 | Structured output + Zod | Validación | Obliga a devolver JSON con un esquema fijo y lo valida |
 | LLM-as-judge | Evaluación | Juzga la calidad del itinerario en el validador y en las evals |
 | Golden dataset (evals) | Evaluación | Mide la calidad del pipeline con casos de referencia |
@@ -22,18 +23,18 @@ TripMind es un planificador de viajes conversacional. El usuario describe un via
 | `pdf-parse` | Ingesta | Extrae el texto de PDFs para indexarlos en el RAG |
 | Control de costes y reintentos | Fiabilidad | Presupuesto máximo, límites de tokens y backoff ante errores |
 
-## Google Gemini (LLM)
+## Google Gemini y Groq (LLM)
 
-**Qué es:** la familia de modelos de lenguaje de Google, usada mediante el SDK `@google/genai`. El modelo se configura con la variable `GEMINI_MODEL`.
+**Qué son:** Google Gemini es el proveedor principal, usado con el SDK `@google/genai` y el modelo de `GEMINI_MODEL`. Groq es un servicio de inferencia con API compatible con OpenAI; se llama con `fetch`, sin SDK, con el modelo de `GRK_MODEL` (por defecto `openai/gpt-oss-120b`). Los dos se usan en su plan gratuito: no cobran y, al llegar a su límite, fallan con un error.
 
-**Para qué lo uso:** es el motor de todas las tareas de IA del backend:
+**Para qué los uso:** todas las llamadas de texto pasan por `llm/textGeneration.ts` (`generateText`), que prueba primero Gemini y, si sigue fallando tras sus reintentos (límite de peticiones, cuota diaria, error del servidor o de red) y `GRK_API_KEY` está configurada, repite la misma petición con Groq. Solo un presupuesto agotado corta ambos a la vez. En Groq está activado *Zero Data Retention*, porque el prompt puede llevar fragmentos descifrados de documentos privados. Las llamadas de texto son:
 
-- Generar el itinerario (nodo planificador).
-- Decidir qué herramientas llamar en el bucle de tools.
+- Extraer ciudad, fechas e intereses del pedido (una sola llamada).
+- Generar el itinerario y su resumen corto para el historial (nodo planificador).
 - Validar el itinerario como juez (nodo validador).
 - Actualizar el perfil de preferencias del usuario.
-- Generar el resumen corto que se guarda en el historial.
-- Identificar lugares a partir de imágenes.
+
+Gemini es además el único proveedor para los embeddings y para identificar lugares a partir de imágenes. Una petición sin reintentos hace 5 llamadas a modelos (extracción, embedding, planificador, validador y memoria); con un reintento del validador, 7.
 
 ## Gemini Embeddings
 
@@ -74,22 +75,22 @@ El pipeline es: extraer el texto → trocearlo en fragmentos de unos 1.600 carac
 
 Al final del grafo se actualiza la memoria del usuario, una sola vez y con el prompt original.
 
-## Function calling (tools)
+## Extracción estructurada + tools
 
-**Qué es:** la capacidad del LLM de pedir que se ejecute una función externa, con argumentos estructurados, cuando necesita datos que no tiene.
+**Qué es:** en lugar de dejar que el modelo decida en un bucle qué funciones llamar (*function calling*), una sola llamada con salida estructurada extrae los datos del viaje y el código llama a las funciones directamente.
 
-**Para qué lo uso:** en `services/toolLoop.ts`, Gemini decide en modo `AUTO` si llama a:
+**Para qué lo uso:** en `services/tripContext.ts`, una llamada a `generateText` devuelve `{ city, startDate, days, interests }` según `schemas/tripExtractionSchema.ts`, validado con Zod. Con eso, el código llama en paralelo a:
 
-- `get_weather`: previsión del clima (OpenWeatherMap).
-- `get_places`: lugares de interés (Geoapify).
+- `get_weather`: previsión del clima (OpenWeatherMap), solo para las fechas del viaje dentro de los próximos 5 días y como máximo 5 fechas.
+- `get_places`: lugares de interés (Geoapify), uno por interés (`naturaleza`, `comida`, `cultura`).
 
-El bucle tiene un máximo de 5 iteraciones y los resultados se recortan a 3.000 caracteres para controlar el coste y el tamaño del contexto. El prompt de sistema incluye la fecha de hoy para que las fechas relativas ("en octubre") se resuelvan hacia el futuro.
+Los resultados se recortan a 3.000 caracteres. Si la extracción o una tool falla, el itinerario se genera igual, sin esos datos. El prompt de la extracción incluye la fecha de hoy para que las fechas relativas ("en octubre") se resuelvan hacia el futuro. Este contexto (datos de tools y RAG) se calcula una vez por petición y se reutiliza en los reintentos del validador.
 
 ## Structured output + Zod
 
-**Qué es:** *structured output* obliga al modelo a responder con JSON que cumpla un esquema (`responseSchema` de Gemini). Zod es una librería de TypeScript que valida datos en tiempo de ejecución.
+**Qué es:** *structured output* obliga al modelo a responder con JSON que cumpla un esquema. El mismo JSON Schema se envía a Gemini (`responseJsonSchema`) y a Groq (`json_schema` en modo estricto). Zod es una librería de TypeScript que valida datos en tiempo de ejecución.
 
-**Para qué lo uso:** el itinerario, la identificación de imágenes y la respuesta del juez tienen esquemas definidos en `schemas/`. Gemini genera JSON con esa forma y Zod lo valida antes de usarlo, para que el frontend reciba siempre datos con estructura correcta.
+**Para qué lo uso:** el itinerario, la identificación de imágenes y la respuesta del juez tienen esquemas definidos en `schemas/`. El modelo genera JSON con esa forma y Zod lo valida antes de usarlo, para que el frontend reciba siempre datos con estructura correcta.
 
 ## LLM-as-judge
 
@@ -116,7 +117,7 @@ El bucle tiene un máximo de 5 iteraciones y los resultados se recortan a 3.000 
 
 **Qué es:** un patrón de memoria a largo plazo: un resumen persistente de lo que se sabe del usuario, que se añade a futuras peticiones.
 
-**Para qué lo uso:** en `services/memoryUpdater.ts`, tras cada itinerario, Gemini combina la memoria anterior con el nuevo mensaje y produce un perfil de preferencias de hasta 3 líneas (ritmo, presupuesto, intereses, restricciones). Se guarda en Postgres y se incluye en el prompt de las siguientes generaciones.
+**Para qué lo uso:** en `services/memoryUpdater.ts`, tras cada itinerario, el modelo (Gemini, o Groq como respaldo) combina la memoria anterior con el nuevo mensaje y produce un perfil de preferencias de hasta 3 líneas (ritmo, presupuesto, intereses, restricciones). Se guarda en Postgres y se incluye en el prompt de las siguientes generaciones.
 
 ## Visión multimodal (identificación de imágenes)
 
@@ -142,9 +143,9 @@ El bucle tiene un máximo de 5 iteraciones y los resultados se recortan a 3.000 
 
 **Para qué lo uso:**
 
-- **Presupuesto máximo:** `costLogger.ts` calcula el coste en USD de cada llamada según los tokens y bloquea nuevas llamadas al superar `GEMINI_MAX_BUDGET_USD` (5 USD por defecto).
-- **Límites de tokens de salida** por tipo de llamada: 4.096 para el itinerario, 512 para tools y validador, 256 para imágenes, 150 para memoria.
-- **Reintentos con backoff** (`geminiRetry.ts`): hasta 3 intentos, respetando el `retryDelay` que indica la API ante errores de cuota.
+- **Presupuesto máximo:** `costLogger.ts` calcula el coste en USD de cada llamada según los tokens y bloquea nuevas llamadas al superar `LLM_MAX_BUDGET_USD` (5 USD por defecto; también lee el antiguo `GEMINI_MAX_BUDGET_USD`). El presupuesto es común a los dos proveedores y cada coste se registra con el modelo que respondió.
+- **Límites de tokens de salida** por tipo de llamada: 4.096 para el itinerario, 512 para el validador, 256 para la extracción del viaje y para imágenes, 150 para memoria.
+- **Reintentos con backoff** (`utils/llmRetry.ts`): hasta 3 intentos y 15 segundos de espera por proveedor, respetando el tiempo de espera que indica la API. `llm/llmErrors.ts` clasifica los fallos (`rate_limited`, `quota_exhausted`, `budget_exhausted`, `unexpected`) y el stream SSE los envía con `code` y `retryable`, para que el frontend muestre un mensaje por tipo y, cuando sirve, el botón "Volver a intentar".
 - **Límite de fragmentos:** máximo 200 por documento, para acotar el coste de embeddings.
 
 ## Flujo de una petición
@@ -156,16 +157,17 @@ Usuario (React) ── prompt o foto ──▶ Backend Express (Auth0 JWT)
                                           ▼
                          LangGraph: Planificador
                            ├─ Memoria del usuario (Postgres)
-                           ├─ RAG: embeddings Gemini → Chroma (guías + docs privados)
-                           ├─ Tools: get_weather / get_places
-                           └─ Gemini + responseSchema → JSON del itinerario
+                           ├─ Contexto del viaje (1 vez, se reutiliza en reintentos)
+                           │    ├─ Extracción (Gemini → Groq) → get_weather / get_places
+                           │    └─ RAG: 1 embedding Gemini → Chroma (guías + docs privados)
+                           └─ Gemini → Groq + JSON Schema → itinerario + resumen
                                           │
                          LangGraph: Validador
                            ├─ Reglas deterministas
                            └─ LLM-as-judge ── inválido ──▶ reintento (máx. 2)
                                           │ válido
                                           ▼
-                 Streaming SSE al navegador + resumen + historial
+                 Streaming SSE al navegador + historial (con el resumen del planificador)
                  Actualización de la memoria del usuario
 
   Todo el recorrido queda trazado en Langfuse (OpenTelemetry).

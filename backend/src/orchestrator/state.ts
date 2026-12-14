@@ -8,6 +8,7 @@
 import { Annotation } from "@langchain/langgraph";
 import { Day } from "../schemas/itinerarySchema.zod";
 import { ORCHESTRATOR_MAX_INTENTOS } from "../constans";
+import type { TripContext } from "../services/promptBuilder";
 
 export interface ValidationResult {
   valido: boolean;
@@ -28,6 +29,14 @@ export const OrchestratorState = Annotation.Root({
   itinerary: Annotation<Day[]>({
     reducer: (_anterior, nuevo) => nuevo,
     default: () => [],
+  }),
+
+  // --- Trip context (tool data + RAG chunks), computed on the first pass and
+  // reused on retries so they make no new extraction or embedding call.
+  // Holds private document text: never log it or send it to Langfuse.
+  tripContext: Annotation<TripContext | null>({
+    reducer: (_anterior, nuevo) => nuevo,
+    default: () => null,
   }),
 
   // --- Resultado de la última pasada del validador ---

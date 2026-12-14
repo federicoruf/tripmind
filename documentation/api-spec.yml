@@ -104,6 +104,10 @@ paths:
                   Concatenated SSE frames. Parsed `data` payloads match
                   `ItineraryDayEvent`, `ItineraryErrorEvent`, or
                   `ItineraryDoneEvent` depending on `event`.
+
+                  A fatal generation failure sends exactly one `error`
+                  event (with `code` and `retryable`) followed by `done`
+                  with `status: "failed"`, and then the stream closes.
               examples:
                 dayThenDone:
                   summary: Successful stream (one day)
@@ -113,6 +117,14 @@ paths:
 
                     event: done
                     data: {"ok":true,"status":"complete","emittedDays":1,"totalDaysEsperados":1}
+                rateLimited:
+                  summary: Fatal failure (both LLM providers rate limited)
+                  value: |
+                    event: error
+                    data: {"stage":"llm","code":"rate_limited","message":"El servicio de IA está saturado en este momento.","retryable":true}
+
+                    event: done
+                    data: {"status":"failed","ok":false,"emittedDays":0}
         "400":
           description: Missing, empty, or oversized `prompt` (max 2000 characters)
           content:
@@ -632,13 +644,29 @@ components:
       properties:
         stage:
           type: string
-          enum: [schema, validation, unexpected]
+          enum: [schema, validation, llm, unexpected]
           description: |
             `schema` — Zod rejected one or more days, or no days were
             generated. `validation` — semantic validator did not fully
-            pass after retries. `unexpected` — uncaught generation error.
+            pass after retries. `llm` — the large language model (LLM)
+            providers (Gemini, then the Groq fallback when configured) failed with a rate
+            limit, an exhausted quota, or the configured USD budget was
+            reached. `unexpected` — any other generation error.
+        code:
+          type: string
+          enum: [rate_limited, quota_exhausted, budget_exhausted, unexpected, validation]
+          description: |
+            Machine-readable cause. Present on `llm`, `unexpected` and
+            `validation` errors; absent on `schema` errors. Clients show
+            their own message per code.
+        retryable:
+          type: boolean
+          description: |
+            `true` only for `rate_limited` and `unexpected`: the same
+            request may succeed if sent again. Present whenever `code` is.
         message:
           type: string
+          description: Short Spanish server message, for logs and older clients
         motivos:
           type: array
           items:

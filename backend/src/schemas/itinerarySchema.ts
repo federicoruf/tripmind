@@ -1,38 +1,51 @@
-    // schemas/itinerarySchema.ts
+// schemas/itinerarySchema.ts
+//
+// Plain JSON Schema for the planner output. The same object is sent to
+// Gemini (`responseJsonSchema`) and the fallback (`json_schema`, strict), so it
+// uses lowercase types, lists every property in `required` (strict mode
+// needs it) and forbids extra properties. Zod (itinerarySchema.zod.ts) stays
+// the final gate.
 
-import { Type } from "@google/genai";
-
-export const itinerarySchema = {
-  type: Type.OBJECT,
+const activitySchema = {
+  type: "object",
   properties: {
-    days: {
-      type: Type.ARRAY,
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          day: { type: Type.NUMBER },
-          title: { type: Type.STRING },
-          activities: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                time: { type: Type.STRING },
-                description: { type: Type.STRING },
-                location: { type: Type.STRING },
-                source: {
-                  type: Type.STRING,
-                  description:
-                    "Nombre exacto del archivo fuente (atributo 'fuente' del fragmento usado, ej: 'Lisboa-Guia-viaje.pdf'). Vacío si no vino del contexto.",
-                },
-              },
-              required: ["time", "description"],
-            },
-          },
-        },
-        required: ["day", "title", "activities"],
-      },
+    time: { type: "string" },
+    description: { type: "string" },
+    location: {
+      type: "string",
+      description: "Lugar de la actividad. Vacío si no aplica.",
+    },
+    source: {
+      type: "string",
+      description:
+        "Nombre exacto del archivo fuente (atributo 'fuente' del fragmento usado, ej: 'Lisboa-Guia-viaje.pdf'). Vacío si no vino del contexto.",
     },
   },
-  required: ["days"],
-};
+  required: ["time", "description", "location", "source"],
+  additionalProperties: false,
+} as const;
+
+const daySchema = {
+  type: "object",
+  properties: {
+    day: { type: "integer" },
+    title: { type: "string" },
+    activities: { type: "array", items: activitySchema },
+  },
+  required: ["day", "title", "activities"],
+  additionalProperties: false,
+} as const;
+
+export const itinerarySchema = {
+  type: "object",
+  properties: {
+    summary: {
+      type: "string",
+      description:
+        "Resumen del viaje en el idioma del usuario, máximo 500 caracteres: destino, duración, tipo de viaje e intereses principales.",
+    },
+    days: { type: "array", items: daySchema },
+  },
+  required: ["summary", "days"],
+  additionalProperties: false,
+} as const;
