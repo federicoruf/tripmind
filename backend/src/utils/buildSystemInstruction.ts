@@ -25,7 +25,12 @@ export function buildSystemInstruction(memoria: string | null): string {
     - Si usaste un fragmento de guía: el ID del fragmento (ej: "Fragmento 2").
     - Si usaste clima verificado: "get_weather".
     - Si usaste un lugar verificado: "get_places".
-    - Si la actividad es de conocimiento general propio: dejá "source" vacío.`;
+    - Si la actividad es de conocimiento general propio: dejá "source" vacío.
+
+    Completá también el campo "summary": un resumen CONCISO del viaje, de
+    máximo 500 caracteres, en el idioma del pedido del usuario. Incluí solo
+    el destino principal, la duración aproximada, el tipo de viaje y los
+    intereses principales.`;
   
     if (!memoria) return base;
   

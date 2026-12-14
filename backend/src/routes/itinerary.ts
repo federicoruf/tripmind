@@ -9,6 +9,7 @@ import { computeFinalOutcome } from "../rag/computefinaloutcome";
 import { checkJwt } from "../middleware/auth";
 import { logStep, logError, previewTexto } from "../utils/logger";
 import { randomUUID } from "crypto";
+import { FAILED_DONE, toSseError } from "./itineraryErrors";
 
 
 const router = Router();
@@ -92,6 +93,8 @@ router.post("/stream", checkJwt, async (req: Request, res: Response) => {
       });
       sendEvent("error", {
         stage: "validation",
+        code: "validation",
+        retryable: false,
         message:
           "El itinerario no pasó completamente la revisión de calidad tras los reintentos disponibles.",
         motivos: resultado.validacionFinal?.motivos ?? [],
@@ -113,11 +116,10 @@ router.post("/stream", checkJwt, async (req: Request, res: Response) => {
     logStep("route:itinerary", "Petición completada");
   } catch (err) {
     logError("route:itinerary", "Error generando el itinerario", err);
-    sendEvent("error", {
-      stage: "unexpected",
-      message: "Error generando el itinerario",
-    });
-    sendEvent("error", { message: "Error generando el itinerario" });
+    // Exactly one typed error, then done "failed" so the client knows the
+    // stream ended on purpose (design D6).
+    sendEvent("error", toSseError(err));
+    sendEvent("done", FAILED_DONE);
   } finally {
     res.end();
   }

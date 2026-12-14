@@ -15,6 +15,9 @@ export const DaySchema = z.object({
 });
 
 export const ItinerarySchema = z.object({
+  // Trip summary for the history, produced by the planner (design D14).
+  // Optional: when missing, the history falls back to the truncated prompt.
+  summary: z.string().optional(),
   days: z.array(DaySchema).min(1, "el itinerario no puede tener 0 días"),
 });
 

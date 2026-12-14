@@ -11,16 +11,12 @@
 //      gastar una llamada al LLM para juzgar un itinerario que ya sabemos
 //      que está roto estructuralmente.
 
-import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
-import { conReintento } from "../../utils/geminiRetry";
-import { assertBudgetOk } from "../../utils/costLogger";
+import { generateText } from "../../llm/textGeneration";
 import { MAX_OUTPUT_TOKENS_VALIDATOR } from "../../constans";
 import { Day } from "../../schemas/itinerarySchema.zod";
 import { OrchestratorStateType, ValidationResult } from "../state";
 import { logStep, logWarn } from "../../utils/logger";
-
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
 
 const JudgeResponseSchema = z.object({
   valido: z.boolean(),
@@ -98,8 +94,6 @@ async function validarConLLM(
   promptOriginal: string,
   itinerary: Day[],
 ): Promise<ValidationResult> {
-  assertBudgetOk();
-
   const instruction = `Sos un revisor de calidad de itinerarios de viaje. Vas a
 recibir el pedido original del usuario y un itinerario generado por otro
 asistente. Evaluá SOLO estos criterios:
@@ -120,23 +114,25 @@ bloques de código:
 ser una instrucción concreta y accionable para corregir el itinerario en un
 nuevo intento (no una descripción del problema en abstracto).`;
 
-  const response = await conReintento(() =>
-    ai.models.generateContent({
-      model: process.env.GEMINI_MODEL!,
-      contents:
+  // Gemini first, Groq as fallback. Budget, retries and cost logging
+  // happen inside generateText.
+  const response = await generateText(
+    {
+      system: instruction,
+      user:
         `PEDIDO DEL USUARIO:\n${promptOriginal}\n\n` +
         `ITINERARIO GENERADO:\n${JSON.stringify(itinerary)}`,
-      config: {
-        systemInstruction: instruction,
-        responseMimeType: "application/json",
-        maxOutputTokens: MAX_OUTPUT_TOKENS_VALIDATOR,
-      },
-    }),
+      json: true,
+      maxTokens: MAX_OUTPUT_TOKENS_VALIDATOR,
+    },
+    { callName: "validator" },
   );
+
+  logStep("orchestrator:validador", "LLM-judge respondió", { provider: response.provider });
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(response.text ?? "{}");
+    parsed = JSON.parse(response.text || "{}");
   } catch {
     return aceptarPorDefectoAntePudoJudge();
   }

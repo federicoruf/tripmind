@@ -8,11 +8,10 @@ import image from "./routes/image";
 import documents from "./routes/documents";
 import internal from "./routes/internal";
 import itineraryHistory from "./routes/itineraryHistory";
+import { assertLlmConfig } from "./llm/config";
 
-const apiKey = process.env.GEMINI_API_KEY;
-if (!apiKey) {
-  throw new Error("Falta la variable de entorno GEMINI_API_KEY");
-}
+// Fail fast: without the LLM providers no itinerary can be generated.
+assertLlmConfig();
 
 const app = express();
 

@@ -27,17 +27,21 @@ export interface RetrievedChunk {
 
 export async function retrieveContext(
   query: string,
-  options: { topK?: number; maxDistance?: number } = {},
+  // queryVector: the query's embedding when the caller already computed it
+  // (one embedding per request, shared with retrieveUserContext).
+  options: { topK?: number; maxDistance?: number; queryVector?: number[] } = {},
 ): Promise<RetrievedChunk[]> {
   const { topK = 4, maxDistance = DEFAULT_MAX_DISTANCE } = options;
   const client = getChromaClient();
-  const collection = await client.getOrCreateCollection({
+  // getCollection, not getOrCreateCollection: Chroma Cloud is read-only
+  // since 2026-12-07 and treats getOrCreateCollection as a write. The
+  // collection is created by the ingest script, so reading is enough here.
+  const collection = await client.getCollection({
     name: COLLECTION_NAME,
     embeddingFunction: new NoopEmbeddingFunction(),
-    metadata: { "hnsw:space": "cosine" },
   });
 
-  const queryVector = await embed(query, "RETRIEVAL_QUERY");
+  const queryVector = options.queryVector ?? (await embed(query, "RETRIEVAL_QUERY"));
 
   const results = await collection.query({
     queryEmbeddings: [queryVector],
