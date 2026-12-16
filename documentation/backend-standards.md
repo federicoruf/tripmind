@@ -37,7 +37,7 @@ the start. The source of truth for the public HTTP contract is
 | HTTP API | Express 5 |
 | Authentication | Auth0 access-token validation with `express-oauth2-jwt-bearer` |
 | Relational storage | PostgreSQL through `pg` |
-| Vector storage | ChromaDB |
+| Vector storage | PostgreSQL with pgvector (Neon) |
 | Validation | Zod |
 | LLM and embeddings | Gemini through `@google/genai` |
 | Workflow orchestration | LangGraph |
@@ -65,7 +65,7 @@ route -> service / orchestrator -> persistence, RAG, tools, external providers
   validation, status codes, response serialization, and SSE headers.
 - `services/` owns application use cases and coordinates business rules.
 - `orchestrator/` owns LangGraph state, nodes, retry limits, and transitions.
-- `rag/` owns extraction, chunking, embedding, retrieval, and Chroma access.
+- `rag/` owns extraction, chunking, embedding, retrieval, and vector-table access.
 - `tools/` owns declarations and implementations for model-callable tools.
 - `schemas/` owns the TypeScript and Zod contracts for structured model output.
 - `documents.ts`, `memory.ts`, and `db.ts` own PostgreSQL access. Keep SQL
@@ -203,8 +203,8 @@ The itinerary endpoint streams only validated final results. SSE routes must:
 - Use parameterized PostgreSQL queries exclusively. Never build SQL through
   string interpolation.
 - Follow the existing document privacy model: store only metadata in
-  PostgreSQL; encrypt user-document chunks with AES-256-GCM before writing to
-  the user Chroma collection; delete vectors before metadata.
+  `user_documents`; encrypt user-document chunks with AES-256-GCM before writing
+  them to `user_document_chunks`; never store chunk plaintext.
 - Log opaque identifiers and safe metadata only. Do not log raw prompts,
   document contents, JWTs, base64 files, encryption keys, or full provider
   responses. Use the existing preview helper where prompt observability is
@@ -215,14 +215,14 @@ The itinerary endpoint streams only validated final results. SSE routes must:
 ## Data and RAG Standards
 
 - Use the shared PostgreSQL pool from `db.ts`; do not create a pool per request.
-- Make storage mutations deliberate and ordered. For document deletion, remove
-  Chroma chunks first and then the PostgreSQL metadata so retries can recover
-  from a partial failure.
+- Make storage mutations deliberate and atomic. Write all chunks of a document
+  in one transaction. For document deletion, delete the `user_documents` row and
+  let `ON DELETE CASCADE` remove its chunks in the same statement.
 - Add SQL changes as ordered, reviewable scripts in `script_sql/`. Scripts must
   be safe to apply once and documented in the relevant change.
-- Keep public guides and private user documents isolated in their respective
-  Chroma collections. A retrieval query must always be scoped to the current
-  user when it accesses private data.
+- Keep public guides (`guide_chunks`) and private user documents
+  (`user_document_chunks`) in separate tables. A query on private chunks must
+  always filter by the current `user_id` and by unexpired documents.
 - Preserve source attribution in generated activities. Every activity source
   must be traceable to a guide, tool, user document, or model knowledge.
 
@@ -246,7 +246,7 @@ The itinerary endpoint streams only validated final results. SSE routes must:
 - Add unit tests for every new branch of business logic, validation boundary,
   schema transformation, retry condition, and error mapping.
 - Tests must be deterministic and must not call Gemini, Auth0, PostgreSQL,
-  Chroma, or external HTTP services unless explicitly marked as an integration
+  or external HTTP services unless explicitly marked as an integration
   test with isolated credentials and data.
 - Mock provider boundaries, not the business logic being tested. Assert request
   shape, ownership scope, limits, and observable output.
@@ -294,7 +294,7 @@ whose code, API specification, tests, and operational documentation disagree.
   relevant branch before application deployment.
 - Configure runtime behavior through environment variables, including
   `PORT`, `FRONTEND_URL`, `DATABASE_URL`, Auth0 settings, Gemini settings,
-  `DOCS_MASTER_KEY`, `CRON_SECRET`, Langfuse settings, Chroma credentials, and
+  `DOCS_MASTER_KEY`, `CRON_SECRET`, Langfuse settings, and
   weather/place API credentials.
 - The production CORS origin is `https://mytripmind-io.web.app`. Keep allowed
   methods limited to `GET`, `POST`, `DELETE`, and `OPTIONS` unless a reviewed

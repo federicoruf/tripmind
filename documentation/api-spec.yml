@@ -28,7 +28,8 @@ info:
       `/api/documents` is 8 MB.
     - User documents expire after 30 days. Each user may keep at most
       5 active documents. Original files are not stored; only metadata
-      is kept in Neon PostgreSQL, and encrypted chunks live in Chroma.
+      is kept in Neon PostgreSQL, and encrypted chunks live in the same
+      database (pgvector).
   license:
     name: MIT
 
@@ -186,8 +187,8 @@ paths:
         size: 10 MB. Maximum 5 active documents per user.
 
         Text is extracted, chunked, embedded, encrypted, and stored in
-        the private Chroma collection. Postgres keeps metadata and
-        expiry only. A successful upload returns `201` with status
+        the private chunk table (PostgreSQL + pgvector). The document
+        row keeps metadata and expiry. A successful upload returns `201` with status
         typically `ready`.
       operationId: uploadDocument
       security:
@@ -249,8 +250,8 @@ paths:
       tags: [Documents]
       summary: Delete a document
       description: |
-        Deletes Chroma chunks and the Postgres row for `id` if it
-        belongs to the caller. Returns `404` without mutating storage
+        Deletes the Postgres row for `id`, and with it all of its
+        chunks (cascade), if it belongs to the caller. Returns `404` without mutating storage
         when the document is missing or owned by another user.
       operationId: deleteDocument
       security:
@@ -351,9 +352,9 @@ paths:
       summary: Delete expired user documents
       description: |
         Used by the daily GitHub Actions / Cloud Scheduler job.
-        For each expired document, Chroma chunks are removed first,
-        then the Postgres row. Failures leave the row in place so
-        the next run can retry (avoids orphaned vectors).
+        Each expired document row is deleted together with its chunks
+        (cascade), so no orphaned vectors remain. Failures leave the
+        row in place so the next run can retry.
 
         If any document fails, the HTTP status is `500` and the JSON
         body still includes `found` / `deleted` / `failed` counts.
@@ -797,7 +798,7 @@ components:
         deleted:
           type: integer
           minimum: 0
-          description: Documents fully removed from Chroma and Postgres
+          description: Documents (with their chunks) and itineraries removed
         failed:
           type: integer
           minimum: 0

@@ -2,10 +2,12 @@
 
 ## Overview
 
-TripMind uses two persistent data stores with separate responsibilities:
+TripMind uses one persistent data store, Neon PostgreSQL, with two kinds of data:
 
-- Neon PostgreSQL stores user-scoped relational metadata and travel memory.
-- Chroma stores vector embeddings for public travel guides and encrypted chunks from private user documents.
+- Relational tables store user-scoped metadata, saved itineraries and travel memory.
+- pgvector tables store vector embeddings for public travel guides and encrypted chunks from private user documents.
+
+Chroma was the vector store until 2026-12. Chroma Cloud became read-only on 2026-12-07; its data is copied once into PostgreSQL by backend/src/rag/copyChromaToPg.ts.
 
 The application does not persist generated itineraries, original uploaded files, or Auth0 user profiles. Auth0 is the identity provider; its subject claim is the user identifier used by the backend.
 
@@ -16,9 +18,10 @@ The application does not persist generated itineraries, original uploaded files,
 | Versioned PostgreSQL DDL for user documents | backend/script_sql/001_user_documents.sql |
 | Versioned PostgreSQL DDL for user itineraries | backend/script_sql/002_user_itineraries.sql |
 | Versioned PostgreSQL DDL for user memory | backend/script_sql/003_user_memory.sql |
+| Versioned PostgreSQL DDL for vector tables | backend/script_sql/004_vector_store.sql |
 | PostgreSQL access and ownership rules | backend/src/documents.ts and backend/src/memory.ts |
 | Itinerary history access and ownership rules | backend/src/services/itineraryHistory.ts |
-| Private-document vector schema | backend/src/rag/userDocsChroma.ts |
+| Private-document vector access | backend/src/rag/userDocsStore.ts |
 | Public-guide vector schema | backend/src/rag/ingest.ts |
 | Private retrieval constraints | backend/src/rag/retrieveUserDocs.ts |
 | File limits and retention rules | backend/src/constans.ts and backend/src/documents.ts |
@@ -58,10 +61,10 @@ Indexes defined by the versioned SQL script:
 1. The service validates the filename extension and file size before writing. Supported formats are .pdf, .md, and .txt; the maximum size is 10 MB.
 2. A row is inserted as processing, with expires_at set to 30 days after creation.
 3. The insert enforces a maximum of five non-expired documents per user.
-4. Text is extracted, split into at most 200 chunks, embedded, encrypted, and written to Chroma.
+4. Text is extracted, split into at most 200 chunks, embedded, encrypted, and written to user_document_chunks in one transaction.
 5. The row becomes ready and receives the stored chunk count. If processing fails after row creation, it becomes error.
 6. User-facing list and count queries include only rows with expires_at greater than now().
-7. User deletion and scheduled expiry cleanup delete Chroma chunks first, then the PostgreSQL row. This ordering prevents orphaned vectors if Chroma deletion fails.
+7. User deletion and scheduled expiry cleanup delete the user_documents row; the foreign key with ON DELETE CASCADE deletes its chunks in the same statement, so no orphaned vectors remain.
 
 The status check constraint guarantees only recognized status values. The application, rather than a database constraint, enforces non-negative chunk_count and the active-document quota.
 
@@ -110,54 +113,53 @@ Indexes defined by the versioned SQL script:
 8. Errors during save are caught and logged; they do not break itinerary generation.
 9. Scheduled cleanup removes expired itineraries from PostgreSQL.
 
-## Vector Model (Chroma)
+## Vector Model (PostgreSQL + pgvector)
 
-### Collection: tripmind_guides
+Both vector tables are created by backend/script_sql/004_vector_store.sql, which also enables the vector extension. Embeddings have 3072 dimensions (gemini-embedding-2-preview). pgvector cannot build HNSW or IVFFlat indexes above 2000 dimensions, so similarity search is exact and ordered by cosine distance (the <=> operator). Vectors are sent to PostgreSQL as text literals and cast to vector.
 
-tripmind_guides stores public travel-guide chunks created by the ingest process. It is shared across users.
+### guide_chunks
 
-| Element | Value / structure |
-| --- | --- |
-| Collection name | tripmind_guides |
-| Distance space | Cosine (hnsw:space: cosine) |
-| Chunk identifier | Filename followed by a hyphen and its chunk index |
-| Document value | Plain extracted guide text |
-| Embedding | Gemini embedding generated with RETRIEVAL_DOCUMENT |
-| Metadata | source: source label from the ingested guide |
-| Query embedding | Gemini embedding generated with RETRIEVAL_QUERY |
+guide_chunks stores public travel-guide chunks created by the ingest process. It is shared across users.
 
-Public-guide chunks are created from files in backend/src/rag/docs/. Text is chunked into 1,600-character windows with a 200-character overlap. Retrieval uses a distance threshold and removes exact duplicate text after whitespace normalization.
+| Column | PostgreSQL type | Constraints / behaviour |
+| --- | --- | --- |
+| id | TEXT | Primary key; filename followed by a hyphen and its chunk index |
+| source | TEXT | Required source label of the ingested guide |
+| content | TEXT | Required plain extracted guide text |
+| embedding | vector(3072) | Required; Gemini embedding generated with RETRIEVAL_DOCUMENT |
+| created_at | TIMESTAMPTZ | Required; defaults to now() |
 
-### Collection: tripmind_user_docs
+Public-guide chunks are created from files in backend/src/rag/docs/. Text is chunked into 1,600-character windows with a 200-character overlap. Ingestion upserts by id, so it can be re-run without duplicates. Retrieval uses a cosine-distance threshold and removes exact duplicate text after whitespace normalization.
 
-tripmind_user_docs stores private RAG chunks. It is a shared physical collection, but every read and deletion is scoped by user metadata.
+### user_document_chunks
 
-| Element | Value / structure |
-| --- | --- |
-| Collection name | tripmind_user_docs |
-| Distance space | Cosine (hnsw:space: cosine) |
-| Chunk identifier | Document UUID followed by a hyphen and its chunk index |
-| Document value | AES-256-GCM encrypted chunk text, encoded as base64 |
-| Embedding | Gemini embedding generated with RETRIEVAL_DOCUMENT |
-| Metadata | user_id, document_id, expires_at |
-| expires_at metadata | Expiry timestamp in milliseconds since Unix epoch |
+user_document_chunks stores private RAG chunks. Every read and deletion is scoped by user_id.
+
+| Column | PostgreSQL type | Constraints / behaviour |
+| --- | --- | --- |
+| document_id | UUID | Required; foreign key to user_documents(id) with ON DELETE CASCADE |
+| chunk_index | INTEGER | Required; position of the chunk in its document |
+| user_id | TEXT | Required Auth0 subject of the document owner |
+| encrypted_content | TEXT | Required; AES-256-GCM encrypted chunk text, encoded as base64 |
+| embedding | vector(3072) | Required; Gemini embedding generated with RETRIEVAL_DOCUMENT |
+
+Primary key: (document_id, chunk_index). Index idx_user_document_chunks_user_id on user_id narrows every private search to one user.
 
 The encrypted text format contains a random 12-byte nonce, a 16-byte authentication tag, and ciphertext. The application derives a per-user encryption key from DOCS_MASTER_KEY and the Auth0 user ID through HKDF. A chunk encrypted for one user cannot be decrypted with another user's derived key.
 
-Private retrieval filters Chroma by both user_id and unexpired expires_at before decrypting returned chunks. It then resolves filenames from user_documents using the same user scope. Chroma metadata is therefore an access-control boundary as  
-well as a retrieval filter.
+Private retrieval joins user_documents and filters by user_id on both tables and by expires_at greater than now() before decrypting returned chunks. The same join returns the filename used as the chunk source. Expiry is stored only in user_documents.
 
-## Cross-Store Relationships
+## Relationships Between Vector and Relational Data
 
-document_id is not enforced by a cross-database foreign key because Chroma and PostgreSQL are separate systems. The application preserves consistency through the upload, deletion, and expiry-cleanup workflows.
+user_document_chunks.document_id is enforced by a foreign key to user_documents. Deleting a document row deletes its chunks. guide_chunks has no relationship to user data.
 
 ## Data Retention, Privacy, and Deletion
 
 - Private document metadata and vector chunks expire after 30 days.
 - The original uploaded file exists only in request memory while it is processed; it is not saved to local disk, PostgreSQL, or object storage.
-- Private chunk text is encrypted before it is stored in Chroma. Embeddings and metadata are stored separately from the plaintext.
+- Private chunk text is encrypted before it is stored in user_document_chunks. Plaintext is never stored.
 - User itinerary JSON is encrypted with AES-256-GCM (same algorithm as document chunks) before storage in PostgreSQL. The key is derived from DOCS_MASTER_KEY + user_id.
-- The cleanup job finds expired PostgreSQL rows (both documents and itineraries), deletes matching data, then deletes the relational rows.
+- The cleanup job finds expired PostgreSQL rows (both documents and itineraries) and deletes them; document chunks are removed by the cascade.
 - Retrieval also filters expired items at query time. This is a second protection if the cleanup job has not run yet.
 - Losing or rotating DOCS_MASTER_KEY without a data migration makes existing encrypted chunk text and saved itineraries unreadable.
 
@@ -165,7 +167,7 @@ document_id is not enforced by a cross-database foreign key because Chroma and P
 
 | Rule | Enforced by |
 | --- | --- |
-| Authenticated ownership for user-scoped operations | Auth0 JWT plus user_id predicates and Chroma metadata filters |
+| Authenticated ownership for user-scoped operations | Auth0 JWT plus user_id predicates, including on user_document_chunks |
 | Authenticated ownership for itinerary operations | Auth0 JWT plus user_id predicates in itineraryHistory service |
 | Allowed document extensions | Application validation |
 | Maximum document size (10 MB) | Application validation and HTTP body limit |
@@ -174,11 +176,11 @@ document_id is not enforced by a cross-database foreign key because Chroma and P
 | Maximum chunks per document (200) | Application service |
 | Maximum summary length (500 chars) | Application service |
 | Document status values | PostgreSQL check constraint |
-| Document expiry | PostgreSQL timestamp and Chroma metadata filter |
+| Document expiry | PostgreSQL timestamp, also applied in private retrieval |
 | Itinerary expiry | PostgreSQL timestamp filter (expires_at > now()) |
 | Private chunk confidentiality and integrity | AES-256-GCM with derived per-user keys |
 | Itinerary JSON confidentiality and integrity | AES-256-GCM with derived per-user keys (same DOCS_MASTER_KEY) |
-| Chroma/PostgreSQL deletion order | Application cleanup and delete workflows |
+| No orphaned document chunks | Foreign key with ON DELETE CASCADE |
 
 ## Change Management
 
@@ -186,6 +188,6 @@ When changing this model:
 
 1. Add an ordered, versioned SQL script for every PostgreSQL schema change.
 2. Update this document, documentation/api-spec.yml, and the relevant backend standards in the same change when behaviour or public representation changes.
-3. Preserve compatibility with existing encrypted chunks and collection metadata, or plan an explicit migration.
+3. Preserve compatibility with existing encrypted chunks and the embedding dimension, or plan an explicit migration.
 4. Validate ownership and expiry filters for every new private-data query.
 5. Test successful processing, partial failures, deletion, expiry cleanup, and cross-user isolation before deployment.

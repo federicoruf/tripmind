@@ -54,10 +54,10 @@ Prioritise tests for security boundaries, validation, business rules, retry beha
 
 ## Isolation and Test Data
 
-- Unit tests must not call Gemini, Auth0, PostgreSQL, Chroma, weather or places APIs, or other external HTTP services.
+- Unit tests must not call Gemini, Auth0, PostgreSQL (including the pgvector tables), Chroma, weather or places APIs, or other external HTTP services. Database-backed modules take an optional `db` parameter so tests can pass a fake one.
 - Mock at provider and infrastructure boundaries, not inside the business logic under test. Prefer dependency injection or a narrow module mock when it makes the boundary explicit.
 - Do not use real access tokens, API keys, database URLs, uploaded documents, or production identifiers in tests, fixtures, snapshots, or test output.
-- Never connect a test to a production database or Chroma collection.
+- Never connect a test to a production database.
 - Use synthetic user IDs, document IDs, payloads, and encrypted test keys. Do not log raw prompts, base64 uploads, or decrypted document text.
 - Avoid sleeps and timing-dependent assertions. For retry logic, supply a zero delay or mock the waiting boundary rather than waiting in real time.
 

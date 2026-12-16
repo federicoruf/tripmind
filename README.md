@@ -53,7 +53,7 @@ I built TripMind end to end as a production-style LLM application, not a prompt 
 - Character caps on RAG context and tool results, so the prompt can't grow without limit.
 
 **Retrieval-augmented generation**
-- Two separate **ChromaDB** collections, one for public guides and one for private user documents, using cosine distance with a calibrated threshold.
+- Two separate **pgvector** tables in PostgreSQL, one for public guides and one for private user documents, using cosine distance with a calibrated threshold. Private searches are scoped by `user_id` and skip expired documents in the SQL itself.
 - An ingestion pipeline (extract → chunk → embed) with a per-document chunk cap to keep embedding costs predictable.
 
 **Security and privacy**
@@ -108,8 +108,8 @@ I built TripMind end to end as a production-style LLM application, not a prompt 
 │  Zod-validated itinerary JSON        │
 └──────────────────────────────────────┘
         │
-        ├── PostgreSQL (Neon)  user_memory, user_documents, user_itineraries
-        ├── ChromaDB           embeddings (public guides + encrypted user chunks)
+        ├── PostgreSQL (Neon)  user_memory, user_documents, user_itineraries,
+        │                      pgvector chunks (public guides + encrypted user chunks)
         ├── Gemini             text generation (primary), embeddings, image identification, eval judge
         └── Groq               text-generation fallback (optional, OpenAI-compatible)
 
@@ -126,7 +126,7 @@ GitHub Actions (daily) ── POST /internal/cleanup ──► remove expired do
 
 ### How private documents are handled
 
-The original file is never stored. Its text is extracted, chunked and embedded. Each chunk is encrypted with AES-256-GCM, using a key derived from `DOCS_MASTER_KEY` and the user ID, and written to a dedicated Chroma collection. PostgreSQL keeps only metadata and the expiry date.
+The original file is never stored. Its text is extracted, chunked and embedded. Each chunk is encrypted with AES-256-GCM, using a key derived from `DOCS_MASTER_KEY` and the user ID, and written to the `user_document_chunks` table (pgvector). The `user_documents` table keeps the metadata and the expiry date; deleting a document deletes its chunks.
 
 ## Tech stack
 
@@ -137,7 +137,7 @@ The original file is never stored. Its text is extracted, chunked and embedded. 
 | Backend | Node.js, Express 5, TypeScript |
 | Frontend | React 19, Vite, Auth0 React SDK |
 | Validation | Zod + JSON Schema structured output (both providers) |
-| Vector store | ChromaDB (Chroma Cloud in production) |
+| Vector store | PostgreSQL + pgvector (Neon) |
 | Relational DB | PostgreSQL on Neon (`pg`) |
 | Auth | Auth0 (SPA + JWT-protected API) |
 | Streaming | Server-Sent Events |
@@ -179,8 +179,7 @@ tripmind/
 ### Prerequisites
 
 - Node.js 20+
-- PostgreSQL (local Docker or a free [Neon](https://neon.tech) database)
-- ChromaDB (local via Docker or Python, or Chroma Cloud)
+- PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension (local Docker or a free [Neon](https://neon.tech) database)
 - API keys: [Gemini](https://ai.google.dev/), [OpenWeatherMap](https://openweathermap.org/api), [Geoapify](https://www.geoapify.com/)
 - An [Auth0](https://auth0.com/) SPA application and an API audience
 
@@ -191,17 +190,13 @@ git clone https://github.com/federicoruf/tripmind.git
 cd tripmind
 ```
 
-### 2. Start the databases
+### 2. Start the database
 
 ```bash
 # PostgreSQL
 docker run -d --name tripmind-postgres \
   -e POSTGRES_USER=tripmind -e POSTGRES_PASSWORD=tripmind -e POSTGRES_DB=tripmind \
-  -p 5432:5432 postgres:16
-
-# ChromaDB (skip if you use Chroma Cloud)
-docker run -d --name tripmind-chroma -p 8000:8000 \
-  -v ./chroma-data:/data chromadb/chroma:1.5.3
+  -p 5432:5432 pgvector/pgvector:pg16
 ```
 
 > `backend/src/db.ts` turns on SSL for hosted databases. If your local container rejects SSL, either change that setting for local use or use a free Neon database.
@@ -231,7 +226,7 @@ Fill in `.env`:
 | `CRON_SECRET` | Protects `POST /internal/cleanup` |
 | `FRONTEND_URL` | CORS origin (`http://localhost:5173` locally) |
 
-Optional variables: `PORT` (default `3000`), `GRK_BASE_URL` / `GRK_MODEL` (fallback endpoint and model, Groq by default), `LLM_MAX_BUDGET_USD` (default 5; the legacy `GEMINI_MAX_BUDGET_USD` is still read), `DEBUG_RAG`, the Langfuse keys, and `CHROMA_API_KEY` / `CHROMA_TENANT` / `CHROMA_DATABASE` for Chroma Cloud. Without the Chroma variables, the backend uses `localhost:8000`.
+Optional variables: `PORT` (default `3000`), `GRK_BASE_URL` / `GRK_MODEL` (fallback endpoint and model, Groq by default), `LLM_MAX_BUDGET_USD` (default 5; the legacy `GEMINI_MAX_BUDGET_USD` is still read), `DEBUG_RAG` and the Langfuse keys. `CHROMA_API_KEY` / `CHROMA_TENANT` / `CHROMA_DATABASE` are only read by the temporary `npm run copy:chroma` script that copies old chunks from Chroma; the app does not use Chroma.
 
 To generate secrets:
 
@@ -239,7 +234,7 @@ To generate secrets:
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-Apply the migrations, load the public guides into Chroma, and start the API:
+Apply the migrations, load the public guides into PostgreSQL, and start the API:
 
 ```bash
 npm run db:migrate:dev
@@ -283,7 +278,7 @@ For manual API exploration, the Bruno collection in `backend/bruno/TripMind/` ha
 | Frontend | Firebase Hosting, deployed by GitHub Actions on merge to `master` |
 | Backend | Render Web Service (`npm install && npm run build`, then `node dist/index.js`) |
 | PostgreSQL | Neon: the `main` branch is production, the `dev` branch is development |
-| Vectors | Chroma Cloud |
+| Vectors | Neon PostgreSQL with pgvector |
 | Scheduled cleanup | GitHub Actions cron job, daily at 03:00 UTC |
 
 See [`documentation/deployment.md`](documentation/deployment.md) for the full production setup.
