@@ -1,4 +1,9 @@
 // src/rag/chromaClient.ts
+//
+// TEMPORARY: the app no longer uses Chroma at runtime (the RAG store is
+// PostgreSQL + pgvector). Only the one-off copy script copyChromaToPg.ts
+// imports this file. Remove it, together with the chromadb dependency and the
+// CHROMA_* variables, once the production copy is done.
 import { ChromaClient, CloudClient } from "chromadb";
 import { logStep } from "../utils/logger";
 

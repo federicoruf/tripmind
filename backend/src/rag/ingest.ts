@@ -1,34 +1,29 @@
 // src/rag/ingest.ts
+//
+// Loads the public travel guides from src/rag/docs/ into the guide_chunks
+// table (PostgreSQL + pgvector). Safe to re-run: chunks are upserted by id
+// (`${file}-${chunkIndex}`), so a second run updates rows instead of
+// duplicating them.
 import path from "path";
 import fs from "fs/promises";
-import { type EmbeddingFunction } from "chromadb";
-import { getChromaClient } from "./chromaClient.js";
 import { extractText } from "./extract.js";
 import { chunkText } from "./chunk.js";
 import { embed } from "./embed.js";
+import { toVectorLiteral } from "./userDocsStore.js";
+import { pool } from "../db";
 import { logStep } from "../utils/logger.js";
 
 const DOCS_DIR = path.resolve("src/rag/docs");
-const COLLECTION_NAME = "tripmind_guides";
 
-class NoopEmbeddingFunction implements EmbeddingFunction {
-  async generate(_texts: string[]): Promise<number[][]> {
-    throw new Error("No debería llamarse: los vectores se generan a mano con Gemini.");
-  }
-}
+const UPSERT_GUIDE_CHUNK_SQL = `
+  INSERT INTO guide_chunks (id, source, content, embedding)
+  VALUES ($1, $2, $3, $4::vector)
+  ON CONFLICT (id) DO UPDATE
+  SET source = EXCLUDED.source,
+      content = EXCLUDED.content,
+      embedding = EXCLUDED.embedding`;
 
 async function ingest() {
-  const chroma = getChromaClient();
-  const collection = await chroma.getOrCreateCollection({
-    name: COLLECTION_NAME,
-    embeddingFunction: new NoopEmbeddingFunction(), //
-    // Coseno explícito, para que coincida con retrieve.ts. Si no se
-    // especifica acá, Chroma usa L2² por defecto — y como el espacio de
-    // una colección se fija al crearla, poner "cosine" del lado de
-    // retrieve.ts no sirve de nada si la colección ya se creó sin esto.
-    metadata: { "hnsw:space": "cosine" },
-  });
-
   const files = await fs.readdir(DOCS_DIR);
 
   for (const file of files) {
@@ -40,16 +35,21 @@ async function ingest() {
 
     for (const chunk of chunks) {
       const vector = await embed(chunk.content, "RETRIEVAL_DOCUMENT");
-      await collection.add({
-        ids: [`${file}-${chunk.index}`],
-        embeddings: [vector],
-        documents: [chunk.content],
-        metadatas: [{ source: chunk.source }],
-      });
+      await pool.query(UPSERT_GUIDE_CHUNK_SQL, [
+        `${file}-${chunk.index}`,
+        chunk.source,
+        chunk.content,
+        toVectorLiteral(vector),
+      ]);
     }
   }
 
   logStep("rag:ingest", "Ingesta completa");
 }
 
-ingest();
+ingest()
+  .catch((err) => {
+    console.error("Ingest failed:", err);
+    process.exitCode = 1;
+  })
+  .finally(() => pool.end());

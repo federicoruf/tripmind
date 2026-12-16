@@ -1,8 +1,8 @@
 // src/services/userDocuments.ts
 //
-// Orquesta la subida de un documento de usuario para el RAG privado:
-// valida -> registra en Postgres -> extrae texto -> divide en fragmentos ->
-// calcula embeddings -> cifra -> guarda en Chroma -> marca como listo.
+// Orchestrates a user document upload for the private RAG:
+// validate -> create the record -> extract text -> chunk -> embed ->
+// encrypt -> store chunks in Postgres (pgvector) -> mark as ready.
 //
 // El archivo original nunca se guarda en disco ni en storage (ver plan,
 // Fase 0): se recibe como buffer en memoria y se descarta al terminar.
@@ -11,7 +11,7 @@ import path from "node:path";
 import { extractTextFromBuffer } from "../rag/extract.js";
 import { chunkText } from "../rag/chunk.js";
 import { embed } from "../rag/embed.js";
-import { addDocumentChunks, deleteDocumentChunks, type EncryptedChunk } from "../rag/userDocsChroma.js";
+import { addDocumentChunks, deleteDocumentChunks, type EncryptedChunk } from "../rag/userDocsStore.js";
 import { encryptText } from "../utils/textCrypto.js";
 import { logStep } from "../utils/logger.js";
 import {
@@ -98,7 +98,7 @@ export async function processUserDocumentUpload(
       });
     }
 
-    await addDocumentChunks(userId, document.id, document.expiresAt, encryptedChunks);
+    await addDocumentChunks(userId, document.id, encryptedChunks);
     await markDocumentReady(userId, document.id, encryptedChunks.length);
 
     return { ...document, status: "ready", chunkCount: encryptedChunks.length };
@@ -107,7 +107,8 @@ export async function processUserDocumentUpload(
       documentId: document.id,
       error: error instanceof Error ? error.message : String(error),
     });
-    // Por si ya se llegó a guardar algo en Chroma antes del fallo.
+    // Chunks are inserted in one transaction; this removes them if the
+    // failure happened after the commit (e.g. while marking the document ready).
     await deleteDocumentChunks(userId, document.id).catch(() => {});
     await markDocumentError(userId, document.id);
 

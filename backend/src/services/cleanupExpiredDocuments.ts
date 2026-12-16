@@ -1,16 +1,13 @@
 // services/cleanupExpiredDocuments.ts
 //
-// Job de limpieza (Paso 8): borra los documentos de usuario cuyo `expires_at`
-// ya pasó. Orden por documento: primero los fragmentos en Chroma y recién
-// después el registro en Postgres. Si Chroma falla, el registro se conserva a
-// propósito: así el documento sigue figurando como vencido y el próximo
-// pasada del job lo reintenta (si se borrara primero Postgres, quedarían
-// fragmentos huérfanos en Chroma que nadie volvería a buscar).
+// Cleanup job: deletes user documents and itineraries whose `expires_at` has
+// passed. Deleting a user_documents row also deletes its chunks
+// (ON DELETE CASCADE on user_document_chunks), so no orphan vectors remain.
+// If a delete fails, the row stays expired and the next run retries it.
 //
 // Solo se loguean contadores, nunca nombres de archivo ni contenido.
 
 import { deleteDocumentById, listExpiredDocuments } from "../documents";
-import { deleteDocumentChunks } from "../rag/userDocsChroma";
 import { listExpiredItineraries, deleteItineraryById } from "./itineraryHistory";
 import { logStep, logWarn } from "../utils/logger";
 
@@ -27,9 +24,8 @@ export async function cleanupExpiredDocuments(): Promise<CleanupResult> {
   let failed = 0;
 
   // Limpiar documentos de usuario
-  for (const { id, userId } of expiredDocs) {
+  for (const { id } of expiredDocs) {
     try {
-      await deleteDocumentChunks(userId, id);
       await deleteDocumentById(id);
       deleted++;
     } catch (err) {

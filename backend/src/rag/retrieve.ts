@@ -1,23 +1,21 @@
 // src/rag/retrieve.ts
-import { ChromaClient, type EmbeddingFunction } from "chromadb";
-
+//
+// Semantic search over the public travel guides, stored in the guide_chunks
+// table (PostgreSQL + pgvector, see script_sql/004_vector_store.sql).
 import { embed } from "./embed.js";
-import { getChromaClient } from "./chromaClient.js";
+import { toVectorLiteral, type Queryable } from "./userDocsStore.js";
+import { pool } from "../db";
 import { logStep, previewTexto } from "../utils/logger";
 
-const COLLECTION_NAME = "tripmind_guides";
-
-// Distancia máxima aceptada (depende de la métrica de tu colección,
-// por defecto Chroma usa L2 — ajustá este valor probando con tus datos reales)
+// Maximum accepted cosine distance when the caller does not pass one
+// (promptBuilder always passes DEFAULT_MAX_DISTANCE from constans.ts).
 const DEFAULT_MAX_DISTANCE = 0.5;
 
-class NoopEmbeddingFunction implements EmbeddingFunction {
-  async generate(_texts: string[]): Promise<number[][]> {
-    throw new Error(
-      "No debería llamarse: los vectores se generan a mano con Gemini.",
-    );
-  }
-}
+export const SEARCH_GUIDE_CHUNKS_SQL = `
+  SELECT content, source, embedding <=> $1::vector AS distance
+  FROM guide_chunks
+  ORDER BY distance
+  LIMIT $2`;
 
 export interface RetrievedChunk {
   content: string;
@@ -30,35 +28,24 @@ export async function retrieveContext(
   // queryVector: the query's embedding when the caller already computed it
   // (one embedding per request, shared with retrieveUserContext).
   options: { topK?: number; maxDistance?: number; queryVector?: number[] } = {},
+  db: Queryable = pool,
 ): Promise<RetrievedChunk[]> {
   const { topK = 4, maxDistance = DEFAULT_MAX_DISTANCE } = options;
-  const client = getChromaClient();
-  // getCollection, not getOrCreateCollection: Chroma Cloud is read-only
-  // since 2026-12-07 and treats getOrCreateCollection as a write. The
-  // collection is created by the ingest script, so reading is enough here.
-  const collection = await client.getCollection({
-    name: COLLECTION_NAME,
-    embeddingFunction: new NoopEmbeddingFunction(),
-  });
-
   const queryVector = options.queryVector ?? (await embed(query, "RETRIEVAL_QUERY"));
 
-  const results = await collection.query({
-    queryEmbeddings: [queryVector],
-    nResults: topK*2,
-    include: ["documents", "metadatas", "distances"] as any,
-  });
-
-  const documents = results.documents[0] ?? [];
-  const metadatas = results.metadatas[0] ?? [];
-  const distances = results.distances?.[0] ?? [];
+  const result = await db.query(SEARCH_GUIDE_CHUNKS_SQL, [toVectorLiteral(queryVector), topK * 2]);
+  const candidates = result.rows.map((row) => ({
+    content: String(row.content ?? ""),
+    source: (row.source as string) ?? "desconocido",
+    distance: Number(row.distance),
+  }));
 
   if (process.env.DEBUG_RAG === "true") {
     logStep("rag:retrieve", "Distancias crudas de los candidatos (antes de filtrar)", {
       maxDistance,
-      candidatos: distances.map((d, i) => ({
-        source: metadatas[i]?.source ?? "desconocido",
-        distance: typeof d === "number" ? Number(d.toFixed(4)) : d,
+      candidatos: candidates.map((c) => ({
+        source: c.source,
+        distance: Number(c.distance.toFixed(4)),
       })),
     });
   }
@@ -66,17 +53,16 @@ export async function retrieveContext(
   const seen = new Set<string>();
   const chunks: RetrievedChunk[] = [];
 
-  for (let i = 0; i < documents.length; i++) {
-    const content = (documents[i] ?? "").trim();
-    const distance = distances[i] ?? Infinity;
-    const source = (metadatas[i]?.source as string) ?? "desconocido";
+  for (const candidate of candidates) {
+    const content = candidate.content.trim();
+    const { distance, source } = candidate;
 
     if (!content) continue;
 
-    // Filtro por umbral de similitud
+    // Similarity threshold
     if (distance > maxDistance) continue;
 
-    // Deduplicación (exacta, normalizando espacios)
+    // Exact dedup, normalizing whitespace
     const key = content.replace(/\s+/g, " ").toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -90,7 +76,7 @@ export async function retrieveContext(
     logStep("rag:retrieve", "Búsqueda semántica resuelta", {
       query: previewTexto(query),
       chunksRetenidos: chunks.length,
-      candidatos: documents.length,
+      candidatos: candidates.length,
     });
     chunks.forEach((c, i) =>
       logStep("rag:retrieve", `Chunk ${i}`, {

@@ -18,7 +18,6 @@ import {
   UploadDocumentError,
   type UploadError,
 } from "../services/userDocuments";
-import { deleteDocumentChunks } from "../rag/userDocsChroma";
 import { deleteUserDocument, getUserDocument, listUserDocuments } from "../documents";
 
 const router = Router();
@@ -100,15 +99,15 @@ router.delete("/:id", checkJwt, async (req: Request, res: Response) => {
   const id = req.params.id as string;
 
   try {
-    // Se verifica que el documento sea del usuario ANTES de borrar nada,
-    // así se puede devolver 404 sin tocar Chroma ni Postgres.
+    // Ownership is checked BEFORE deleting anything, so a 404 touches no data.
     const document = await getUserDocument(userId, id);
     if (!document) {
       res.status(404).json({ error: "Documento no encontrado." });
       return;
     }
 
-    await deleteDocumentChunks(userId, id);
+    // Deleting the row also deletes its chunks (ON DELETE CASCADE on
+    // user_document_chunks), in the same statement.
     await deleteUserDocument(userId, id);
 
     logStep("route:documents", "Documento borrado", { userId, documentId: id });
