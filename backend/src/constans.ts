@@ -20,11 +20,9 @@ export const MAX_OUTPUT_TOKENS_VALIDATOR = 512;
 // validador antes de rendirse y devolver el mejor intento disponible.
 export const ORCHESTRATOR_MAX_INTENTOS = 2;
 
-// Distancia máxima aceptada. La colección usa coseno explícito (ver
-// ingest.ts y el getOrCreateCollection de acá abajo) — 0.6 es el valor
-// calibrado con datos reales en promptBuilder.ts (que además siempre pasa
-// su propio maxDistance, así que este default solo aplica a otros
-// llamadores de retrieveContext que no lo especifiquen).
+// Maximum accepted cosine distance for RAG retrieval (pgvector `<=>`, the
+// same metric the former Chroma collections used). 0.6 was calibrated with
+// real data; promptBuilder.ts passes it to both guide and private searches.
 export const DEFAULT_MAX_DISTANCE = 0.6;
 
 // --- Paso 11: identificación de lugar a partir de una imagen ---

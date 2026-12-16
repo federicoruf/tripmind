@@ -10,7 +10,7 @@ TripMind es un planificador de viajes conversacional. El usuario describe un via
 | Groq (API compatible con OpenAI) | LLM | Respaldo gratuito de texto cuando Gemini falla |
 | Gemini Embeddings | Embeddings | Convierte guías, documentos y consultas en vectores |
 | RAG | Técnica | Aporta al prompt contexto de guías públicas y documentos privados |
-| ChromaDB | Base vectorial | Guarda y busca los vectores de guías y documentos de usuario |
+| PostgreSQL + pgvector | Base vectorial | Guarda y busca los vectores de guías y documentos de usuario |
 | LangGraph | Orquestación | Grafo planificador → validador con reintentos |
 | Extracción estructurada + tools | Técnica | Una llamada extrae ciudad, fechas e intereses; el código pide clima (`get_weather`) y lugares (`get_places`) |
 | Structured output + Zod | Validación | Obliga a devolver JSON con un esquema fijo y lo valida |
@@ -40,7 +40,7 @@ Gemini es además el único proveedor para los embeddings y para identificar lug
 
 **Qué es:** un modelo que convierte texto en un vector numérico; textos con significado parecido quedan cerca en ese espacio. Uso `gemini-embedding-2-preview`.
 
-**Para qué lo uso:** vectorizar los fragmentos de guías y de documentos de usuario al indexarlos (`RETRIEVAL_DOCUMENT`) y vectorizar el pedido del usuario al buscar (`RETRIEVAL_QUERY`). Los vectores se calculan a mano en `rag/embed.ts`, no con la función de embeddings de Chroma.
+**Para qué lo uso:** vectorizar los fragmentos de guías y de documentos de usuario al indexarlos (`RETRIEVAL_DOCUMENT`) y vectorizar el pedido del usuario al buscar (`RETRIEVAL_QUERY`). Los vectores se calculan a mano en `rag/embed.ts`.
 
 ## RAG (Retrieval-Augmented Generation)
 
@@ -48,20 +48,22 @@ Gemini es además el único proveedor para los embeddings y para identificar lug
 
 **Para qué lo uso:** tengo dos fuentes de RAG:
 
-- **RAG público:** guías de viaje ingeridas con `npm run ingest` en la colección `tripmind_guides`.
-- **RAG privado:** documentos `.pdf`, `.md` o `.txt` que sube cada usuario (máximo 10 MB y 5 por usuario), en la colección `tripmind_user_docs`.
+- **RAG público:** guías de viaje ingeridas con `npm run ingest` en la tabla `guide_chunks`.
+- **RAG privado:** documentos `.pdf`, `.md` o `.txt` que sube cada usuario (máximo 10 MB y 5 por usuario), en la tabla `user_document_chunks`.
 
-El pipeline es: extraer el texto → trocearlo en fragmentos de unos 1.600 caracteres con 200 de solapamiento → generar embeddings → guardarlos en Chroma. Al consultar, se recuperan los fragmentos más cercanos, se filtran por umbral de distancia coseno, se eliminan duplicados y se inyectan en el prompt. Cada actividad del itinerario lleva un campo `source` que indica si vino de una guía, de un documento del usuario, de una tool o del propio modelo.
+El pipeline es: extraer el texto → trocearlo en fragmentos de unos 1.600 caracteres con 200 de solapamiento → generar embeddings → guardarlos en PostgreSQL (pgvector). Al consultar, se recuperan los fragmentos más cercanos, se filtran por umbral de distancia coseno, se eliminan duplicados y se inyectan en el prompt. Cada actividad del itinerario lleva un campo `source` que indica si vino de una guía, de un documento del usuario, de una tool o del propio modelo.
 
-## ChromaDB
+## PostgreSQL + pgvector
 
-**Qué es:** una base de datos vectorial de código abierto, que guarda embeddings y permite búsquedas por similitud.
+**Qué es:** pgvector es una extensión de PostgreSQL que añade el tipo `vector` y operadores de distancia, así que la misma base de datos (Neon) guarda embeddings y permite búsquedas por similitud.
 
-**Para qué lo uso:** es el almacén del RAG. En local uso un Chroma en `localhost:8000`; en producción, Chroma Cloud (se elige según exista `CHROMA_API_KEY`). Ambas colecciones usan distancia coseno. En la colección privada:
+**Para qué lo uso:** es el almacén del RAG, en las tablas `guide_chunks` y `user_document_chunks` (ver `backend/script_sql/004_vector_store.sql`). Las búsquedas usan distancia coseno (`<=>`) y son exactas: con 3072 dimensiones pgvector no permite índices HNSW/IVFFlat, y el volumen es pequeño. En la tabla privada:
 
-- El texto de cada fragmento se guarda **cifrado**, así que Chroma no ve contenido legible.
-- Cada fragmento lleva `user_id`, `document_id` y `expires_at` para filtrar por usuario.
-- Los documentos caducan a los 30 días; un job diario los borra.
+- El texto de cada fragmento se guarda **cifrado**, así que la base no ve contenido legible.
+- Cada consulta filtra por `user_id` y une con `user_documents` para descartar documentos caducados.
+- Los documentos caducan a los 30 días; un job diario los borra y `ON DELETE CASCADE` borra sus fragmentos.
+
+Hasta diciembre de 2026 el almacén era Chroma Cloud. El script temporal `copyChromaToPg.ts` (`npm run copy:chroma`) copia los fragmentos existentes de Chroma a PostgreSQL.
 
 ## LangGraph
 
@@ -159,7 +161,7 @@ Usuario (React) ── prompt o foto ──▶ Backend Express (Auth0 JWT)
                            ├─ Memoria del usuario (Postgres)
                            ├─ Contexto del viaje (1 vez, se reutiliza en reintentos)
                            │    ├─ Extracción (Gemini → Groq) → get_weather / get_places
-                           │    └─ RAG: 1 embedding Gemini → Chroma (guías + docs privados)
+                           │    └─ RAG: 1 embedding Gemini → pgvector (guías + docs privados)
                            └─ Gemini → Groq + JSON Schema → itinerario + resumen
                                           │
                          LangGraph: Validador

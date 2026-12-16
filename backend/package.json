@@ -11,6 +11,8 @@
     "start": "node dist/index.js",
     "ingest": "tsx src/rag/ingest.ts",
     "ingest:prod": "dotenv -e .env.production -- tsx src/rag/ingest.ts",
+    "copy:chroma": "tsx --env-file=.env src/rag/copyChromaToPg.ts",
+    "copy:chroma:prod": "dotenv -e .env.production -- tsx src/rag/copyChromaToPg.ts",
     "eval": "tsx src/eval/eval-runner.ts",
     "db:migrate:dev": "node --env-file=.env scripts/migrate.mjs dev",
     "db:migrate:prod": "node --env-file=.env.production scripts/migrate.mjs prod"

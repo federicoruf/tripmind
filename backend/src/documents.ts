@@ -118,7 +118,7 @@ export async function markDocumentError(
 
 /**
  * Borra el registro solo si pertenece al usuario.
- * Devuelve true si existía. (Los fragmentos de Chroma se borran aparte.)
+ * Returns true if it existed. Its chunks are deleted by ON DELETE CASCADE.
  */
 export async function deleteUserDocument(
   userId: string,
@@ -144,24 +144,4 @@ export async function listExpiredDocuments(): Promise<
 /** Para el job de limpieza (no depende de un usuario). */
 export async function deleteDocumentById(documentId: string): Promise<void> {
   await pool.query(`DELETE FROM user_documents WHERE id = $1`, [documentId]);
-}
-
-/**
- * Nombres de archivo de un conjunto de documentos, filtrando siempre por
- * dueño. Se usa al armar el contexto RAG (Paso 6) para mostrar
- * "Tu documento: nombre.pdf" en vez del id interno, con una sola consulta
- * en lugar de una por fragmento recuperado.
- */
-export async function getUserDocumentFilenames(
-  userId: string,
-  documentIds: string[],
-): Promise<Record<string, string>> {
-  if (documentIds.length === 0) return {};
-  const result = await pool.query(
-    `SELECT id, filename FROM user_documents WHERE user_id = $1 AND id = ANY($2::uuid[])`,
-    [userId, documentIds],
-  );
-  const filenames: Record<string, string> = {};
-  for (const row of result.rows) filenames[row.id] = row.filename;
-  return filenames;
 }

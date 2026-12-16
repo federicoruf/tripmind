@@ -3,7 +3,7 @@
 ## Overview
 
 TripMind's production deployment uses Render for the backend, Neon for
-PostgreSQL, Chroma Cloud for vector storage, and Firebase Hosting for the
+PostgreSQL and vector storage (pgvector), and Firebase Hosting for the
 frontend. The backend production URL is:
 
 ```text
@@ -20,14 +20,15 @@ there was no existing production data to move.
 | --- | --- | --- |
 | Backend API | Render Web Service, Free instance | Node.js runtime |
 | Relational database | Neon PostgreSQL | `main` is production; `dev` is development |
-| Vector database | Chroma Cloud | Unchanged by the migration |
+| Vector storage | Neon PostgreSQL with pgvector | Tables `guide_chunks` and `user_document_chunks`; replaced Chroma Cloud (see [Vector Store Migration](#vector-store-migration)) |
 | Frontend | Firebase Hosting | Unchanged by the migration |
 | Authentication | Auth0 | Unchanged by the migration |
 | LLM observability | Langfuse | Unchanged by the migration |
 | Scheduled cleanup | GitHub Actions | Calls the backend cleanup endpoint daily |
 
-The Neon databases contain the `user_memory` and `user_documents` tables. They
-were created from the repository SQL scripts during the migration.
+The Neon databases contain the tables created by the SQL scripts in
+`backend/script_sql/`, including the RAG vector tables from
+`004_vector_store.sql`.
 
 ## Render Service Configuration
 
@@ -67,7 +68,6 @@ secret-management systems; do not commit them to the repository.
 | LLM budget | `LLM_MAX_BUDGET_USD` (optional; falls back to the legacy `GEMINI_MAX_BUDGET_USD`, then 5) |
 | Document security | `DOCS_MASTER_KEY`, `CRON_SECRET` |
 | Observability | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST` |
-| Vector storage | `CHROMA_API_KEY`, `CHROMA_TENANT`, `CHROMA_DATABASE` |
 | External data | `OPENWEATHER_API_KEY`, `GEOAPIFY_API_KEY` |
 | HTTP | `FRONTEND_URL`, `PORT` |
 | Debugging | `DEBUG_RAG` (optional; logs raw RAG distances, keep unset in production) |
@@ -126,6 +126,32 @@ Set GitHub Actions `BACKEND_URL` to the Render URL and set its `CRON_SECRET`
 to exactly the same value configured in Render. The cleanup endpoint is not
 protected by Auth0; it uses the `x-cron-secret` header. The workflow is working
 after the migration.
+
+## Vector Store Migration
+
+Chroma Cloud became read-only on 2026-12-07 and stops serving reads on
+2026-12-22. The backend no longer uses Chroma at runtime: guide and private
+document chunks are stored in Neon with pgvector. The following steps must be
+run by the project owner against production **before 2026-12-22**, in this
+order, from `backend/`:
+
+1. `npm run db:migrate:prod` - creates the pgvector extension and the two
+   vector tables.
+2. `npm run copy:chroma:prod` - copies the existing private chunks (still
+   encrypted, not re-embedded) and guide chunks from Chroma. It skips chunks of
+   missing or expired documents, logs only counts and is safe to re-run.
+3. `npm run ingest:prod` - loads the public guides; re-runs update rows instead
+   of duplicating them.
+4. Deploy the backend.
+
+`CHROMA_API_KEY`, `CHROMA_TENANT` and `CHROMA_DATABASE` are needed only in
+`backend/.env.production` for step 2; they are not Render variables. The copy
+script, `chromaClient.ts`, the `chromadb` dependency and these variables are
+removed in a follow-up once the production copy is done.
+
+Rollback: redeploy the previous backend version. It reads Chroma until
+2026-12-22 (uploads keep failing, as before the change); the new tables are
+ignored by the old code.
 
 ## Database Changes
 

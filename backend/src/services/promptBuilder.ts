@@ -48,7 +48,7 @@ export function settledOrEmpty<T>(result: PromiseSettledResult<T[]>, label: stri
 }
 
 async function retrieveChunks(prompt: string, userId: string): Promise<PromptChunk[]> {
-  // Both collections use the same embedding model and task type, so one
+  // Guides and private documents use the same embedding model and task type, so one
   // embedding of the prompt serves both searches.
   let queryVector: number[];
   try {

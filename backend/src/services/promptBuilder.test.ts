@@ -15,7 +15,7 @@ describe("settledOrEmpty", () => {
   test("devuelve [] cuando la búsqueda RAG falló, sin tirar error", () => {
     const result: PromiseSettledResult<string[]> = {
       status: "rejected",
-      reason: new Error("Chroma Cloud is read-only"),
+      reason: new Error("connection to the vector store failed"),
     };
     assert.deepEqual(settledOrEmpty(result, "guías públicas"), []);
   });
