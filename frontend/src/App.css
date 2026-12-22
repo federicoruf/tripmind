@@ -206,12 +206,16 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  margin: -16px 0 32px;
+  /* Same outer spacing as .prompt-box, whose place it takes. */
+  margin-top: 4px;
+  margin-bottom: 40px;
 }
 
 .generation-loader__icon {
-  height: 120px;
+  height: 300px;
+  max-width: 100%;
   width: auto;
+  object-fit: contain;
 }
 
 /* Announced by screen readers, not shown on screen. */

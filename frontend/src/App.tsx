@@ -47,6 +47,10 @@ function App() {
   // they only call the API on user action or once there is a session.
   const { days, loading: itineraryLoading, error: itineraryError, outcome, generate, retry } = useItineraryStream();
   const { documents, loading: documentsLoading, error: documentsError, fetchDocuments, deleteDocument } = useUserDocuments();
+  const showGenerationLoader = shouldShowGenerationLoader({
+    loading: itineraryLoading,
+    hasError: Boolean(itineraryError),
+  });
 
   const handleUploadSuccess = () => {
     fetchDocuments();
@@ -124,23 +128,21 @@ function App() {
               <>
                 <ImageUploader onPlaceConfirmed={(texto) => setPrompt(texto)} />
 
-                <div className="prompt-box">
-                  <textarea
-                    value={prompt}
-                    onChange={(e) => setPrompt(e.target.value)}
-                    rows={3}
-                  />
-                  <button onClick={() => generate(prompt)} disabled={itineraryLoading}>
-                    {itineraryLoading ? "Armando el itinerario…" : "Generar itinerario"}
-                  </button>
-                </div>
+                {/* While generating, the loader takes the prompt box's place. */}
+                {!showGenerationLoader && (
+                  <div className="prompt-box">
+                    <textarea
+                      value={prompt}
+                      onChange={(e) => setPrompt(e.target.value)}
+                      rows={3}
+                    />
+                    <button onClick={() => generate(prompt)} disabled={itineraryLoading}>
+                      {itineraryLoading ? "Armando el itinerario…" : "Generar itinerario"}
+                    </button>
+                  </div>
+                )}
 
-                <GenerationLoader
-                  visible={shouldShowGenerationLoader({
-                    loading: itineraryLoading,
-                    hasError: Boolean(itineraryError),
-                  })}
-                />
+                <GenerationLoader visible={showGenerationLoader} />
 
                 {itineraryError && (
                   <div className="error-banner generation-error" role="alert">

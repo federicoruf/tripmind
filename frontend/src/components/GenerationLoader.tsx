@@ -6,7 +6,7 @@ type GenerationLoaderProps = {
   visible: boolean;
 };
 
-// Shown below the prompt box while an itinerary is being generated.
+// Takes the prompt box's place while an itinerary is being generated.
 // The status region stays mounted and only its content changes, because
 // screen readers announce changes inside a live region, not a region that
 // appears already filled.
