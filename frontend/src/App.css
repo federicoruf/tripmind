@@ -202,6 +202,54 @@ body {
   margin-bottom: 40px;
 }
 
+.generation-loader {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /* Same outer spacing as .prompt-box, whose place it takes. */
+  margin-top: 4px;
+  margin-bottom: 40px;
+}
+
+.generation-loader__icon {
+  height: 300px;
+  max-width: 100%;
+  width: auto;
+  object-fit: contain;
+}
+
+/* Announced by screen readers, not shown on screen. */
+.generation-loader__text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* The SVG's animation cannot be paused from outside an <img>,
+   so reduced-motion users see the status text instead of the icon. */
+@media (prefers-reduced-motion: reduce) {
+  .generation-loader__icon {
+    display: none;
+  }
+
+  .generation-loader__text {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    clip: auto;
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+}
+
 .prompt-box textarea {
   font-family: 'Inter', sans-serif;
   font-size: 0.95rem;

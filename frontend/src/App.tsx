@@ -10,6 +10,8 @@ import { ImageUploader } from "./ImageUploader";
 import { DocumentUploadButton } from "./DocumentUploadButton";
 import { SignInPrompt } from "./components/SignInPrompt";
 import { getAuthGateState } from "./authGate.js";
+import { GenerationLoader } from "./components/GenerationLoader";
+import { shouldShowGenerationLoader } from "./generationLoader.js";
 
 // Traduce el campo "source" que arma el LLM a una etiqueta legible.
 // Ver system prompt en backend/src/services/itinerary.ts para las
@@ -45,6 +47,10 @@ function App() {
   // they only call the API on user action or once there is a session.
   const { days, loading: itineraryLoading, error: itineraryError, outcome, generate, retry } = useItineraryStream();
   const { documents, loading: documentsLoading, error: documentsError, fetchDocuments, deleteDocument } = useUserDocuments();
+  const showGenerationLoader = shouldShowGenerationLoader({
+    loading: itineraryLoading,
+    hasError: Boolean(itineraryError),
+  });
 
   const handleUploadSuccess = () => {
     fetchDocuments();
@@ -122,16 +128,21 @@ function App() {
               <>
                 <ImageUploader onPlaceConfirmed={(texto) => setPrompt(texto)} />
 
-                <div className="prompt-box">
-                  <textarea
-                    value={prompt}
-                    onChange={(e) => setPrompt(e.target.value)}
-                    rows={3}
-                  />
-                  <button onClick={() => generate(prompt)} disabled={itineraryLoading}>
-                    {itineraryLoading ? "Armando el itinerario…" : "Generar itinerario"}
-                  </button>
-                </div>
+                {/* While generating, the loader takes the prompt box's place. */}
+                {!showGenerationLoader && (
+                  <div className="prompt-box">
+                    <textarea
+                      value={prompt}
+                      onChange={(e) => setPrompt(e.target.value)}
+                      rows={3}
+                    />
+                    <button onClick={() => generate(prompt)} disabled={itineraryLoading}>
+                      {itineraryLoading ? "Armando el itinerario…" : "Generar itinerario"}
+                    </button>
+                  </div>
+                )}
+
+                <GenerationLoader visible={showGenerationLoader} />
 
                 {itineraryError && (
                   <div className="error-banner generation-error" role="alert">
