@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useAuth0 } from "@auth0/auth0-react";
 import { useItineraryStream } from "./useItineraryStream";
 import { useUserDocuments } from "./useUserDocuments";
 import { ItineraryHistory } from "./components/ItineraryHistory";
@@ -7,6 +8,8 @@ import "./App.css";
 import { AuthButton } from "./LoginButton";
 import { ImageUploader } from "./ImageUploader";
 import { DocumentUploadButton } from "./DocumentUploadButton";
+import { SignInPrompt } from "./components/SignInPrompt";
+import { getAuthGateState } from "./authGate.js";
 
 // Traduce el campo "source" que arma el LLM a una etiqueta legible.
 // Ver system prompt en backend/src/services/itinerary.ts para las
@@ -36,6 +39,10 @@ function App() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [documentToDelete, setDocumentToDelete] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const { isLoading: authLoading, isAuthenticated } = useAuth0();
+  const authGate = getAuthGateState({ isLoading: authLoading, isAuthenticated });
+  // These hooks stay at the top level even when signed out (rules of hooks):
+  // they only call the API on user action or once there is a session.
   const { days, loading: itineraryLoading, error: itineraryError, outcome, generate, retry } = useItineraryStream();
   const { documents, loading: documentsLoading, error: documentsError, fetchDocuments, deleteDocument } = useUserDocuments();
 
@@ -85,182 +92,191 @@ function App() {
         </div>
       </header>
 
-      <nav className="app__nav">
-        <button
-          className={`app__nav-button ${currentView === "itinerary" ? "app__nav-button--active" : ""}`}
-          onClick={() => setCurrentView("itinerary")}
-        >
-          Itinerario
-        </button>
-        <button
-          className={`app__nav-button ${currentView === "documents" ? "app__nav-button--active" : ""}`}
-          onClick={() => setCurrentView("documents")}
-        >
-          Mis Documentos
-        </button>
-        <button
-          className={`app__nav-button ${currentView === "history" ? "app__nav-button--active" : ""}`}
-          onClick={() => setCurrentView("history")}
-        >
-          Historial
-        </button>
-      </nav>
+      <main className="app__main">
+        {authGate === "anonymous" && <SignInPrompt />}
 
-      {currentView === "itinerary" && (
-        <>
-          <ImageUploader onPlaceConfirmed={(texto) => setPrompt(texto)} />
+        {authGate === "authenticated" && (
+          <>
+            <nav className="app__nav">
+              <button
+                className={`app__nav-button ${currentView === "itinerary" ? "app__nav-button--active" : ""}`}
+                onClick={() => setCurrentView("itinerary")}
+              >
+                Itinerario
+              </button>
+              <button
+                className={`app__nav-button ${currentView === "documents" ? "app__nav-button--active" : ""}`}
+                onClick={() => setCurrentView("documents")}
+              >
+                Mis Documentos
+              </button>
+              <button
+                className={`app__nav-button ${currentView === "history" ? "app__nav-button--active" : ""}`}
+                onClick={() => setCurrentView("history")}
+              >
+                Historial
+              </button>
+            </nav>
 
-          <div className="prompt-box">
-            <textarea
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              rows={3}
-            />
-            <button onClick={() => generate(prompt)} disabled={itineraryLoading}>
-              {itineraryLoading ? "Armando el itinerario…" : "Generar itinerario"}
-            </button>
-          </div>
+            {currentView === "itinerary" && (
+              <>
+                <ImageUploader onPlaceConfirmed={(texto) => setPrompt(texto)} />
 
-          {itineraryError && (
-            <div className="error-banner generation-error" role="alert">
-              <span className="generation-error__message">{itineraryError.message}</span>
-              {itineraryError.retryable && (
-                <button
-                  type="button"
-                  className="generation-error__retry"
-                  onClick={retry}
-                  disabled={itineraryLoading}
-                >
-                  Volver a intentar
-                </button>
-              )}
-            </div>
-          )}
+                <div className="prompt-box">
+                  <textarea
+                    value={prompt}
+                    onChange={(e) => setPrompt(e.target.value)}
+                    rows={3}
+                  />
+                  <button onClick={() => generate(prompt)} disabled={itineraryLoading}>
+                    {itineraryLoading ? "Armando el itinerario…" : "Generar itinerario"}
+                  </button>
+                </div>
 
-          {!itineraryLoading && outcome && (
-            <div className={`outcome-banner outcome-banner--${outcome.status}`}>
-              {OUTCOME_LABEL[outcome.status]}
-              {outcome.status !== "failed" &&
-                ` — ${outcome.emittedDays}${
-                  outcome.totalDaysEsperados ? ` de ${outcome.totalDaysEsperados}` : ""
-                } días`}
-            </div>
-          )}
-
-          {!itineraryLoading && !itineraryError && days.length === 0 && (
-            <div className="empty-state">
-              Todavía no generaste ningún itinerario. Escribí tu viaje arriba y tocá "Generar".
-            </div>
-          )}
-
-          {days.map((day) => (
-            <section className="day" key={day.day}>
-              <h2 className="day__title">
-                <span className="day__number">Día {day.day}</span>
-                {day.title}
-              </h2>
-              <div className="timeline">
-                {day.activities.map((act, i) => {
-                  const label = sourceLabel(act.source);
-                  return (
-                    <div className="activity" key={i}>
-                      <div className="activity__time">{act.time}</div>
-                      <p className="activity__desc">{act.description}</p>
-                      <div className="activity__meta">
-                        {act.location && (
-                          <span className="activity__location">{act.location}</span>
-                        )}
-                        {label && <span className="activity__source">{label}</span>}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
-        </>
-      )}
-
-      {currentView === "documents" && (
-        <>
-          <div className="documents-header">
-            <DocumentUploadButton onUploadSuccess={handleUploadSuccess} />
-          </div>
-
-          <div className="privacy-message">
-            <strong>Privacidad:</strong> Los documentos se guardan por 30 días y pueden ser borrados manualmente. El texto se envía a Gemini para generar el itinerario.
-          </div>
-
-          {documentsError && <div className="error-banner">{documentsError}</div>}
-
-          {documentsLoading ? (
-            <div className="empty-state">Cargando documentos…</div>
-          ) : documents.length === 0 ? (
-            <div className="empty-state">
-              No tenés documentos subidos. Usá el botón "Subir Documento" para agregar tus archivos .txt, .pdf o .md.
-            </div>
-          ) : (
-            <div className="documents-list">
-              <h3>Tus documentos</h3>
-              <ul className="documents-list__items">
-                {documents.map((doc) => (
-                  <li key={doc.id} className="documents-list__item">
-                    <div className="documents-list__item-info">
-                      <span className="documents-list__item-filename">{doc.filename}</span>
-                      <span className="documents-list__item-status">{doc.status}</span>
-                      <span className="documents-list__item-chunks">{doc.chunkCount} fragmentos</span>
-                      <span className="documents-list__item-date">
-                        {new Date(doc.createdAt).toLocaleDateString()}
-                      </span>
-                      <span className="documents-list__item-expires">
-                        Expira: {new Date(doc.expiresAt).toLocaleDateString()}
-                      </span>
-                    </div>
-                    <div className="documents-list__item-actions">
-                      <button 
-                        className="documents-list__item-delete"
-                        onClick={() => handleDeleteClick(doc.id)}
-                        disabled={deletingId === doc.id || documentsLoading}
-                        title="Eliminar documento"
+                {itineraryError && (
+                  <div className="error-banner generation-error" role="alert">
+                    <span className="generation-error__message">{itineraryError.message}</span>
+                    {itineraryError.retryable && (
+                      <button
+                        type="button"
+                        className="generation-error__retry"
+                        onClick={retry}
+                        disabled={itineraryLoading}
                       >
-                        🗑️ Eliminar
+                        Volver a intentar
                       </button>
+                    )}
+                  </div>
+                )}
+
+                {!itineraryLoading && outcome && (
+                  <div className={`outcome-banner outcome-banner--${outcome.status}`}>
+                    {OUTCOME_LABEL[outcome.status]}
+                    {outcome.status !== "failed" &&
+                      ` — ${outcome.emittedDays}${
+                        outcome.totalDaysEsperados ? ` de ${outcome.totalDaysEsperados}` : ""
+                      } días`}
+                  </div>
+                )}
+
+                {!itineraryLoading && !itineraryError && days.length === 0 && (
+                  <div className="empty-state">
+                    Todavía no generaste ningún itinerario. Escribí tu viaje arriba y tocá "Generar".
+                  </div>
+                )}
+
+                {days.map((day) => (
+                  <section className="day" key={day.day}>
+                    <h2 className="day__title">
+                      <span className="day__number">Día {day.day}</span>
+                      {day.title}
+                    </h2>
+                    <div className="timeline">
+                      {day.activities.map((act, i) => {
+                        const label = sourceLabel(act.source);
+                        return (
+                          <div className="activity" key={i}>
+                            <div className="activity__time">{act.time}</div>
+                            <p className="activity__desc">{act.description}</p>
+                            <div className="activity__meta">
+                              {act.location && (
+                                <span className="activity__location">{act.location}</span>
+                              )}
+                              {label && <span className="activity__source">{label}</span>}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                  </li>
+                  </section>
                 ))}
-              </ul>
-            </div>
-          )}
-        </>
-      )}
+              </>
+            )}
 
-      {currentView === "history" && (
-        <ItineraryHistory />
-      )}
+            {currentView === "documents" && (
+              <>
+                <div className="documents-header">
+                  <DocumentUploadButton onUploadSuccess={handleUploadSuccess} />
+                </div>
 
-      {currentView === "documents" && showDeleteConfirm && (
-        <div className="confirmation-dialog">
-          <div className="confirmation-dialog__content">
-            <h3>¿Estás seguro de que quieres eliminar este documento?</h3>
-            <p>Esta acción no se puede deshacer.</p>
-            <div className="confirmation-dialog__actions">
-              <button 
-                className="confirmation-dialog__cancel"
-                onClick={handleCancelDelete}
-              >
-                Cancelar
-              </button>
-              <button 
-                className="confirmation-dialog__confirm"
-                onClick={handleConfirmDelete}
-                disabled={deletingId !== null}
-              >
-                {deletingId ? "Eliminando..." : "Eliminar"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+                <div className="privacy-message">
+                  <strong>Privacidad:</strong> Los documentos se guardan por 30 días y pueden ser borrados manualmente. El texto se envía a Gemini para generar el itinerario.
+                </div>
+
+                {documentsError && <div className="error-banner">{documentsError}</div>}
+
+                {documentsLoading ? (
+                  <div className="empty-state">Cargando documentos…</div>
+                ) : documents.length === 0 ? (
+                  <div className="empty-state">
+                    No tenés documentos subidos. Usá el botón "Subir Documento" para agregar tus archivos .txt, .pdf o .md.
+                  </div>
+                ) : (
+                  <div className="documents-list">
+                    <h3>Tus documentos</h3>
+                    <ul className="documents-list__items">
+                      {documents.map((doc) => (
+                        <li key={doc.id} className="documents-list__item">
+                          <div className="documents-list__item-info">
+                            <span className="documents-list__item-filename">{doc.filename}</span>
+                            <span className="documents-list__item-status">{doc.status}</span>
+                            <span className="documents-list__item-chunks">{doc.chunkCount} fragmentos</span>
+                            <span className="documents-list__item-date">
+                              {new Date(doc.createdAt).toLocaleDateString()}
+                            </span>
+                            <span className="documents-list__item-expires">
+                              Expira: {new Date(doc.expiresAt).toLocaleDateString()}
+                            </span>
+                          </div>
+                          <div className="documents-list__item-actions">
+                            <button 
+                              className="documents-list__item-delete"
+                              onClick={() => handleDeleteClick(doc.id)}
+                              disabled={deletingId === doc.id || documentsLoading}
+                              title="Eliminar documento"
+                            >
+                              🗑️ Eliminar
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </>
+            )}
+
+            {currentView === "history" && (
+              <ItineraryHistory />
+            )}
+
+            {currentView === "documents" && showDeleteConfirm && (
+              <div className="confirmation-dialog">
+                <div className="confirmation-dialog__content">
+                  <h3>¿Estás seguro de que quieres eliminar este documento?</h3>
+                  <p>Esta acción no se puede deshacer.</p>
+                  <div className="confirmation-dialog__actions">
+                    <button 
+                      className="confirmation-dialog__cancel"
+                      onClick={handleCancelDelete}
+                    >
+                      Cancelar
+                    </button>
+                    <button 
+                      className="confirmation-dialog__confirm"
+                      onClick={handleConfirmDelete}
+                      disabled={deletingId !== null}
+                    >
+                      {deletingId ? "Eliminando..." : "Eliminar"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </main>
+
        <footer className="app__footer">
         <a href="https://federicorufrancosportfolio.web.app/" target="_blank" rel="noopener noreferrer">
           Portfolio
