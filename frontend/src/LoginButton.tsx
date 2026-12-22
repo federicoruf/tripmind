@@ -2,10 +2,15 @@
 import { useAuth0 } from '@auth0/auth0-react';
 
 export function AuthButton() {
-  const { loginWithRedirect, logout, isAuthenticated, isLoading, user } = useAuth0();
+  const { logout, isAuthenticated, isLoading, user } = useAuth0();
 
   if (isLoading) {
-    return <span className="auth-button__loading">Cargando...</span>;
+    return (
+      <span className="auth-button__loading" role="status" aria-live="polite">
+        <span className="auth-button__spinner" aria-hidden="true" />
+        Iniciando sesión…
+      </span>
+    );
   }
 
   if (isAuthenticated) {
@@ -25,16 +30,6 @@ export function AuthButton() {
     );
   }
 
-  return (
-    <button
-      className="auth-button__action auth-button__action--login"
-      onClick={() =>
-        loginWithRedirect({
-          authorizationParams: { connection: 'google-oauth2' },
-        })
-      }
-    >
-      Iniciar sesión con Google
-    </button>
-  );
+  // Signed out: the SignInPrompt card is the only login entry point.
+  return null;
 }
