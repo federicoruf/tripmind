@@ -10,6 +10,8 @@ import { ImageUploader } from "./ImageUploader";
 import { DocumentUploadButton } from "./DocumentUploadButton";
 import { SignInPrompt } from "./components/SignInPrompt";
 import { getAuthGateState } from "./authGate.js";
+import { GenerationLoader } from "./components/GenerationLoader";
+import { shouldShowGenerationLoader } from "./generationLoader.js";
 
 // Traduce el campo "source" que arma el LLM a una etiqueta legible.
 // Ver system prompt en backend/src/services/itinerary.ts para las
@@ -132,6 +134,13 @@ function App() {
                     {itineraryLoading ? "Armando el itinerario…" : "Generar itinerario"}
                   </button>
                 </div>
+
+                <GenerationLoader
+                  visible={shouldShowGenerationLoader({
+                    loading: itineraryLoading,
+                    hasError: Boolean(itineraryError),
+                  })}
+                />
 
                 {itineraryError && (
                   <div className="error-banner generation-error" role="alert">
