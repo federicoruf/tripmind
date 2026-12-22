@@ -123,6 +123,7 @@ loading, error, and success states.
 - Obtain an access token with getAccessTokenSilently immediately before an authenticated request. Never persist, log, or manually parse access tokens.
 - Treat unauthenticated and token-acquisition failures as expected UI states; show a useful message or login action rather than leaving a control loading.
 - Keep the redirect URI as the current origin unless an Auth0 configuration change is documented and deployed with the frontend.
+- Render views that call authenticated endpoints only when `getAuthGateState` (authGate.js) returns `authenticated`; anonymous users see `SignInPrompt` (the only login entry point while signed out), and nothing is rendered in the main area while Auth0 is loading. This gate is UX only: authorization stays in the backend `checkJwt` middleware.
 
 ```tsx
 const { getAccessTokenSilently } = useAuth0();
