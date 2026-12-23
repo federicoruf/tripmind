@@ -85,9 +85,20 @@ When itinerary generation fails because of a classified LLM failure, the stream 
 - **WHEN** generation throws an unclassified error
 - **THEN** the stream sends exactly one `error` event, with `code: "unexpected"` and `retryable: true`, then `done` with `status: "failed"`
 
+### Requirement: Travel memory is updated after delivery
+The system SHALL update the travel memory in the background, from the original prompt, only when at least one day was sent. The days, `done` and the closing of the stream SHALL NOT wait for that update. A failure reading or updating the memory SHALL only be logged. An update in progress MAY be lost if the server restarts.
+
+#### Scenario: Stream closes before the memory is updated
+- **WHEN** a complete or partial itinerary is delivered
+- **THEN** the stream closes right after `done`, and the travel memory is then updated once from the original prompt
+
 #### Scenario: Memory update failure does not fail the request
-- **WHEN** the travel-memory update fails on both providers
-- **THEN** the itinerary is still delivered, as it is today
+- **WHEN** reading the previous travel memory fails, or the update fails on both providers
+- **THEN** the itinerary is still delivered with its usual `done` event and the failure is logged
+
+#### Scenario: Failed generation
+- **WHEN** the generation delivers no days
+- **THEN** the travel memory is not updated
 
 ### Requirement: Validation errors carry a code
 The existing error sent when the itinerary did not fully pass quality validation SHALL keep its current fields and add `code: "validation"` and `retryable: false`.

@@ -4,6 +4,7 @@ dotenv.config();
 
 import { Router, Request, Response } from "express";
 import { runOrchestratedItinerary } from "../orchestrator/graph";
+import { updateUserMemoryInBackground } from "../services/memoryUpdater";
 import { sendEventFunction } from "../utils/sendEvent";
 import { computeFinalOutcome } from "../rag/computefinaloutcome";
 import { checkJwt } from "../middleware/auth";
@@ -54,12 +55,13 @@ router.post("/stream", checkJwt, async (req: Request, res: Response) => {
   });
 
   const sendEvent = sendEventFunction(res);
+  // An itinerary, complete or partial, is delivered once a day has been sent.
+  let itineraryDelivered = false;
 
   try {
     // El grafo corre de punta a punta (planificador ⇄ validador, con
     // reintentos) ANTES de emitir nada por SSE — se decidió no mostrar
-    // intentos intermedios/rechazados, solo el itinerario final. La
-    // memoria del usuario ya se actualiza adentro de runOrchestratedItinerary.
+    // intentos intermedios/rechazados, solo el itinerario final.
     // Se pasa requestId para que todos los reintentos usen el mismo ID y solo
     // se guarde UN itinerario por solicitud del usuario.
     const resultado = await runOrchestratedItinerary(prompt, userId, requestId);
@@ -83,6 +85,7 @@ router.post("/stream", checkJwt, async (req: Request, res: Response) => {
 
     for (const event of otrosEventos) {
       sendEvent(event.type, event.payload);
+      if (event.type === "day") itineraryDelivered = true;
     }
 
     // Si se agotaron los reintentos sin que el validador diera el OK
@@ -126,6 +129,11 @@ router.post("/stream", checkJwt, async (req: Request, res: Response) => {
     // Every path above has sent `done` by now, also a failed generation.
     finishTotal();
     res.end();
+  }
+
+  // After closing the connection, so the traveller never waits for it.
+  if (itineraryDelivered) {
+    updateUserMemoryInBackground(userId, prompt, requestId);
   }
 });
 

@@ -1,7 +1,26 @@
 import { generateText } from "../llm/textGeneration";
-import { saveMemory } from "../memory";
+import { getMemory, saveMemory } from "../memory";
 import { MAX_OUTPUT_TOKENS_MEMORY } from "../constans";
 import { logError } from "../utils/logger";
+import { measurePhase } from "../utils/phaseTiming";
+
+/**
+ * Updates the traveller memory without making the caller wait. `prompt` must be
+ * the traveller's original request, never an internal correction prompt.
+ */
+export function updateUserMemoryInBackground(
+  userId: string,
+  prompt: string,
+  requestId: string,
+): void {
+  void measurePhase("memory-update", { requestId }, async () => {
+    const previousMemory = await getMemory(userId);
+    await updateUserMemory(userId, prompt, previousMemory);
+  }).catch((err) => {
+    // Nobody awaits this promise, so a rejection must not leave this function.
+    logError("services:memoryUpdater", "Error actualizando memoria", err);
+  });
+}
 
 export async function updateUserMemory(
     userId: string,

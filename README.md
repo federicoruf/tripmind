@@ -122,7 +122,7 @@ GitHub Actions (daily) ── POST /internal/cleanup ──► remove expired do
 2. On its first pass, the **planner** node builds the trip context once: one call extracts city, dates and interests, the code fetches weather and places, and one query embedding retrieves RAG context (public and private). A retry reuses this context.
 3. The planner prompt combines the request, that context and the user's stored travel memory. The model (Gemini, or Groq as fallback) returns JSON that must match the itinerary schema, including a short `summary` for the history. The **validator** node either accepts it or sends it back with reasons.
 4. The final itinerary is streamed to the client over SSE, day by day. Each activity has a `source`.
-5. The itinerary is saved to history, and the user's travel memory is updated from the original prompt.
+5. The itinerary is saved to history, and, once the stream is closed, the user's travel memory is updated in the background from the original prompt.
 
 ### How private documents are handled
 

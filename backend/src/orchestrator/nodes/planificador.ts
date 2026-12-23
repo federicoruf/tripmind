@@ -43,8 +43,8 @@ export async function planificadorNode(
     // El prompt original (limpio) es el que se guarda en la memoria de
     // preferencias del usuario, nunca el prompt de corrección.
     promptOriginal: state.prompt,
-    // La memoria se actualiza una sola vez al final del grafo (Paso 5/7),
-    // no en cada intento — evita llamadas redundantes al LLM de memoria.
+    // The route updates the memory once, after delivering the itinerary,
+    // not on every attempt.
     actualizarMemoria: false,
     // requestId para deduplicar guardados en el historial: un mismo requestId
     // en múltiples reintentos actualizará el mismo registro en vez de crear nuevos.
