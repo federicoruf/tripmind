@@ -31,3 +31,6 @@ sampleDocs/*
 backend/bruno/TripMind/environments/*
 # Claude Code local settings
 .claude/settings.local.json
+
+# Worktrees created by Claude Code subagents
+.claude/worktrees/
