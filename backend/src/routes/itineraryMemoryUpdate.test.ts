@@ -229,7 +229,7 @@ describe("traveller memory update", () => {
       {
         name: "no attempt has a well-formed day",
         fail: () => {
-          replies.planner = Array(3).fill(itinerary({ day: 1 }));
+          replies.planner = Array(3).fill(itinerary({ day: 1, activities: DAY.activities }));
           replies.judge = Array(3).fill(REJECTED);
         },
       },
