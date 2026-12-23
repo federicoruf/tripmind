@@ -17,6 +17,7 @@ import { MAX_OUTPUT_TOKENS_VALIDATOR } from "../../constans";
 import { Day } from "../../schemas/itinerarySchema.zod";
 import { OrchestratorStateType, ValidationResult } from "../state";
 import { logStep, logWarn } from "../../utils/logger";
+import { measurePhase } from "../../utils/phaseTiming";
 
 const JudgeResponseSchema = z.object({
   valido: z.boolean(),
@@ -41,7 +42,12 @@ export async function validadorNode(
 
   logStep("orchestrator:validador", "Reglas deterministas: OK, evaluando con LLM-judge");
 
-  const validation = await validarConLLM(state.prompt, state.itinerary);
+  const validation = await measurePhase(
+    "judge",
+    // The planner node already counted this attempt.
+    { requestId: state.requestId, attempt: state.intentos },
+    () => validarConLLM(state.prompt, state.itinerary),
+  );
   return { validation };
 }
 

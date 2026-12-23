@@ -13,6 +13,7 @@ import { Day } from "../schemas/itinerarySchema.zod";
 import { getMemory } from "../memory";
 import { updateUserMemory } from "../services/memoryUpdater";
 import { logStep, previewTexto } from "../utils/logger";
+import { measurePhase } from "../utils/phaseTiming";
 
 type SiguientePaso = "reintentar" | "finalizar";
 
@@ -74,8 +75,10 @@ export async function runOrchestratedItinerary(
   // importar si el planificador tuvo que reintentar 0, 1 o 2 veces con
   // prompts de corrección internos, que nunca deben llegar a la memoria.
   logStep("orchestrator:graph", "Actualizando memoria de usuario", { userId });
-  const memoriaAnterior = await getMemory(userId);
-  await updateUserMemory(userId, prompt, memoriaAnterior);
+  await measurePhase("memory-update", { requestId }, async () => {
+    const memoriaAnterior = await getMemory(userId);
+    await updateUserMemory(userId, prompt, memoriaAnterior);
+  });
   logStep("orchestrator:graph", "Memoria de usuario actualizada", { userId });
 
   return {
