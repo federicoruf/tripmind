@@ -10,6 +10,7 @@ import { updateUserMemory } from "./memoryUpdater";
 import { saveItinerary } from "./itineraryHistory";
 import { propagateAttributes, startActiveObservation } from "@langfuse/tracing";
 import { logStep, logWarn, previewTexto } from "../utils/logger";
+import { measurePhase } from "../utils/phaseTiming";
 
 const OUTPUT_PRIVADO_OCULTO = "[output omitido: se usaron documentos privados del usuario]";
 export const MAX_SUMMARY_LENGTH = 500;
@@ -44,6 +45,8 @@ export async function generateItinerary(
     // Precomputed trip context (tool data + RAG). The orchestrator passes it
     // so retries reuse it; other callers (eval) omit it and it is built here.
     tripContext?: TripContext;
+    // Attempt number within the generation, only used to label its timings.
+    attempt?: number;
   },
 ): Promise<Day[]> {
   const promptOriginal = options?.promptOriginal ?? prompt;
@@ -65,20 +68,25 @@ export async function generateItinerary(
       });
       const memoria = await getMemory(userId);
 
-      const response = await generateText(
-        {
-          system: buildSystemInstruction(memoria),
-          user: augmentedPrompt,
-          jsonSchema: itinerarySchema as unknown as Record<string, unknown>,
-          schemaName: "itinerary",
-          maxTokens: MAX_OUTPUT_TOKENS_ITINERARY,
-        },
-        {
-          callName: "planner",
-          // tracePrompt: without the user's document text (Paso 7).
-          traceInput: tracePrompt,
-          traceOutput: (text) => (usedPrivate ? OUTPUT_PRIVADO_OCULTO : text),
-        },
+      const response = await measurePhase(
+        "planner",
+        { requestId: options?.requestId, attempt: options?.attempt },
+        () =>
+          generateText(
+            {
+              system: buildSystemInstruction(memoria),
+              user: augmentedPrompt,
+              jsonSchema: itinerarySchema as unknown as Record<string, unknown>,
+              schemaName: "itinerary",
+              maxTokens: MAX_OUTPUT_TOKENS_ITINERARY,
+            },
+            {
+              callName: "planner",
+              // tracePrompt: without the user's document text (Paso 7).
+              traceInput: tracePrompt,
+              traceOutput: (text) => (usedPrivate ? OUTPUT_PRIVADO_OCULTO : text),
+            },
+          ),
       );
 
       const parsed = JSON.parse(response.text || "{}");

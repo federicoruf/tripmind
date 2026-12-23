@@ -11,6 +11,7 @@ import { generateItinerary } from "../../services/itinerary";
 import { buildTripContext } from "../../services/promptBuilder";
 import { OrchestratorStateType } from "../state";
 import { logStep } from "../../utils/logger";
+import { measurePhase } from "../../utils/phaseTiming";
 
 export async function planificadorNode(
   state: OrchestratorStateType,
@@ -28,7 +29,11 @@ export async function planificadorNode(
 
   // Built from the ORIGINAL prompt on the first pass only (the correction
   // text does not change the destination, dates or interests).
-  const tripContext = state.tripContext ?? (await buildTripContext(state.prompt, state.userId));
+  const tripContext =
+    state.tripContext ??
+    (await measurePhase("trip-context", { requestId: state.requestId }, () =>
+      buildTripContext(state.prompt, state.userId),
+    ));
   logStep("orchestrator:planificador", "Contexto del viaje", {
     reutilizado: state.tripContext !== null,
   });
@@ -44,6 +49,7 @@ export async function planificadorNode(
     // requestId para deduplicar guardados en el historial: un mismo requestId
     // en múltiples reintentos actualizará el mismo registro en vez de crear nuevos.
     requestId: state.requestId || undefined,
+    attempt: state.intentos + 1,
   });
 
   logStep("orchestrator:planificador", "Itinerario generado", {

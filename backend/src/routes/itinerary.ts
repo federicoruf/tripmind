@@ -8,6 +8,7 @@ import { sendEventFunction } from "../utils/sendEvent";
 import { computeFinalOutcome } from "../rag/computefinaloutcome";
 import { checkJwt } from "../middleware/auth";
 import { logStep, logError, previewTexto } from "../utils/logger";
+import { startPhase } from "../utils/phaseTiming";
 import { randomUUID } from "crypto";
 import { FAILED_DONE, toSseError } from "./itineraryErrors";
 
@@ -42,6 +43,7 @@ router.post("/stream", checkJwt, async (req: Request, res: Response) => {
   // Generar un requestId único para esta solicitud, para deduplicar guardados
   // en el historial si el orquestador hace múltiples reintentos
   const requestId = randomUUID();
+  const finishTotal = startPhase("total", { requestId });
   logStep("route:itinerary", "RequestId generado", { requestId });
 
   res.writeHead(200, {
@@ -121,6 +123,8 @@ router.post("/stream", checkJwt, async (req: Request, res: Response) => {
     sendEvent("error", toSseError(err));
     sendEvent("done", FAILED_DONE);
   } finally {
+    // Every path above has sent `done` by now, also a failed generation.
+    finishTotal();
     res.end();
   }
 });
