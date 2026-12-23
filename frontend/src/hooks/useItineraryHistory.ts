@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect } from "react";
 import { useAuth0 } from "@auth0/auth0-react";
+import type { ItineraryData } from "../components/ItineraryCard";
 
 export interface ItineraryHistoryListItem {
   id: string;
@@ -13,7 +14,7 @@ export interface ItineraryHistoryDetail {
   id: string;
   prompt: string;
   summary: string;
-  itinerary: any;
+  itinerary: ItineraryData;
   createdAt: string;
   expiresAt: string;
 }

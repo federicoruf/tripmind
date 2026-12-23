@@ -17,6 +17,15 @@ import {
 const TEST_USER_ID = "edge-case-user-001";
 const OTHER_USER_ID = "edge-case-user-002";
 const TEST_DOCS_MASTER_KEY = "d".repeat(64);
+const ITINERARY = {
+  days: [
+    {
+      day: 1,
+      title: "Test Day",
+      activities: [{ time: "09:00", description: "Visit museum", location: "City", source: "" }],
+    },
+  ],
+};
 
 // Helper to clean up test data
 async function cleanupTestData() {
@@ -44,7 +53,7 @@ describe("itineraryHistory edge cases (Tarea 10.3)", () => {
           TEST_USER_ID,
           `Prompt ${i}`,
           `Summary ${i}`,
-          JSON.stringify({ days: [{ day: i + 1, title: `Day ${i + 1}` }] }),
+          ITINERARY,
         );
         assert.ok(result !== null, `Failed to save itinerary ${i}`);
       }
@@ -65,7 +74,7 @@ describe("itineraryHistory edge cases (Tarea 10.3)", () => {
           TEST_USER_ID,
           `Prompt ${i}`,
           `Summary ${i}`,
-          JSON.stringify({ days: [] }),
+          ITINERARY,
         );
       }
 
@@ -74,7 +83,7 @@ describe("itineraryHistory edge cases (Tarea 10.3)", () => {
         TEST_USER_ID,
         "Prompt 11 (newest)",
         "Summary 11 (newest)",
-        JSON.stringify({ days: [] }),
+        ITINERARY,
       );
 
       // Should still have 10
@@ -107,7 +116,7 @@ describe("itineraryHistory edge cases (Tarea 10.3)", () => {
           TEST_USER_ID,
           `User1 Prompt ${i}`,
           `Summary ${i}`,
-          JSON.stringify({ days: [] }),
+          ITINERARY,
         );
       }
 
@@ -116,7 +125,7 @@ describe("itineraryHistory edge cases (Tarea 10.3)", () => {
         OTHER_USER_ID,
         "User2 Prompt 1",
         "User2 Summary 1",
-        JSON.stringify({ days: [] }),
+        ITINERARY,
       );
 
       assert.ok(result !== null, "User 2 should be able to save an itinerary");
@@ -145,7 +154,7 @@ describe("itineraryHistory edge cases (Tarea 10.3)", () => {
         TEST_USER_ID,
         "Valid prompt",
         "Valid summary",
-        JSON.stringify({ days: [] }),
+        ITINERARY,
       );
 
       const itineraries = await listItineraries(TEST_USER_ID);
@@ -208,7 +217,7 @@ describe("itineraryHistory edge cases (Tarea 10.3)", () => {
         TEST_USER_ID,
         "Test",
         "Test",
-        JSON.stringify({ days: [] }),
+        ITINERARY,
       );
       const afterSave = new Date();
 
@@ -239,7 +248,7 @@ describe("itineraryHistory edge cases (Tarea 10.3)", () => {
         TEST_USER_ID,
         "User1 itinerary",
         "User1 summary",
-        JSON.stringify({ days: [] }),
+        ITINERARY,
       );
 
       // User 2 saves an itinerary
@@ -247,7 +256,7 @@ describe("itineraryHistory edge cases (Tarea 10.3)", () => {
         OTHER_USER_ID,
         "User2 itinerary",
         "User2 summary",
-        JSON.stringify({ days: [] }),
+        ITINERARY,
       );
 
       // User 1 should only see their own itinerary
@@ -267,7 +276,7 @@ describe("itineraryHistory edge cases (Tarea 10.3)", () => {
         TEST_USER_ID,
         "User1 itinerary",
         "User1 summary",
-        JSON.stringify({ days: [{ day: 1, title: "Day 1" }] }),
+        ITINERARY,
       );
 
       const user1Itineraries = await listItineraries(TEST_USER_ID);
@@ -288,7 +297,7 @@ describe("itineraryHistory edge cases (Tarea 10.3)", () => {
         TEST_USER_ID,
         "User1 itinerary",
         "User1 summary",
-        JSON.stringify({ days: [] }),
+        ITINERARY,
       );
 
       const user1Itineraries = await listItineraries(TEST_USER_ID);
@@ -310,23 +319,11 @@ describe("itineraryHistory edge cases (Tarea 10.3)", () => {
 
   describe("Encryption Round Trip", () => {
     test("itinerary is encrypted and can be decrypted", async () => {
-      const originalItinerary = {
-        days: [
-          {
-            day: 1,
-            title: "Test Day",
-            activities: [
-              { time: "09:00", description: "Visit museum", location: "City" },
-            ],
-          },
-        ],
-      };
-
       await saveItinerary(
         TEST_USER_ID,
         "Test prompt",
         "Test summary",
-        JSON.stringify(originalItinerary),
+        ITINERARY,
       );
 
       const itineraries = await listItineraries(TEST_USER_ID);
@@ -335,20 +332,18 @@ describe("itineraryHistory edge cases (Tarea 10.3)", () => {
       assert.ok(retrieved !== null);
       assert.deepEqual(
         retrieved!.itinerary,
-        originalItinerary,
+        ITINERARY,
         "Decrypted itinerary should match original",
       );
     });
 
     test("encryption uses user-specific key", async () => {
-      const originalItinerary = { days: [{ day: 1, title: "Secret" }] };
-
       // User 1 saves an itinerary
       await saveItinerary(
         TEST_USER_ID,
         "User1 prompt",
         "User1 summary",
-        JSON.stringify(originalItinerary),
+        ITINERARY,
       );
 
       const user1Itineraries = await listItineraries(TEST_USER_ID);
@@ -364,13 +359,11 @@ describe("itineraryHistory edge cases (Tarea 10.3)", () => {
     });
 
     test("decryption failure with another user's key returns null", async () => {
-      const originalItinerary = { days: [{ day: 1, title: "Private" }] };
-
       await saveItinerary(
         TEST_USER_ID,
         "Private prompt",
         "Private summary",
-        JSON.stringify(originalItinerary),
+        ITINERARY,
       );
 
       const user1Itineraries = await listItineraries(TEST_USER_ID);
@@ -390,7 +383,7 @@ describe("itineraryHistory edge cases (Tarea 10.3)", () => {
           TEST_USER_ID,
           `Prompt ${i}`,
           `Summary ${i}`,
-          JSON.stringify({ days: [] }),
+          ITINERARY,
         );
       }
 
@@ -402,7 +395,7 @@ describe("itineraryHistory edge cases (Tarea 10.3)", () => {
             TEST_USER_ID,
             `Prompt ${i}`,
             `Summary ${i}`,
-            JSON.stringify({ days: [] }),
+            ITINERARY,
           ),
         );
       }
