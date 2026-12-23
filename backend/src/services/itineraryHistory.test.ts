@@ -18,6 +18,15 @@ import {
 
 const TEST_USER_ID = "test-user-123";
 const TEST_DOCS_MASTER_KEY = "a".repeat(64);
+const ITINERARY = {
+  days: [
+    {
+      day: 1,
+      title: "Test Day",
+      activities: [{ time: "09:00", description: "Visit museum", location: "City", source: "" }],
+    },
+  ],
+};
 
 // Helper to clean up test data
 async function cleanupTestData() {
@@ -40,7 +49,7 @@ describe("itineraryHistory service", () => {
         TEST_USER_ID,
         "3 days in Lisbon",
         "Lisbon, 3 days, cultural",
-        JSON.stringify({ days: [{ day: 1, title: "Day 1" }] }),
+        ITINERARY,
       );
 
       assert.ok(result !== null);
@@ -56,7 +65,7 @@ describe("itineraryHistory service", () => {
           TEST_USER_ID,
           "b".repeat(800),
           historySummary(summary, "b".repeat(800)),
-          JSON.stringify({ days: [{ day: 1, title: "Day 1" }] }),
+          ITINERARY,
         );
         assert.ok(saved !== null);
         assert.equal(saved?.summary.length, MAX_SUMMARY_LENGTH);
@@ -68,13 +77,13 @@ describe("itineraryHistory service", () => {
         TEST_USER_ID,
         "Prompt 1",
         "Summary 1",
-        JSON.stringify({ days: [] }),
+        ITINERARY,
       );
       await saveItinerary(
         TEST_USER_ID,
         "Prompt 2",
         "Summary 2",
-        JSON.stringify({ days: [] }),
+        ITINERARY,
       );
 
       const itineraries = await listItineraries(TEST_USER_ID);
@@ -88,7 +97,7 @@ describe("itineraryHistory service", () => {
           TEST_USER_ID,
           `Prompt ${i}`,
           `Summary ${i}`,
-          JSON.stringify({ days: [] }),
+          ITINERARY,
         );
       }
 
@@ -101,7 +110,7 @@ describe("itineraryHistory service", () => {
         TEST_USER_ID,
         "Prompt 11",
         "Summary 11",
-        JSON.stringify({ days: [] }),
+        ITINERARY,
       );
 
       // Should still have 10
@@ -119,7 +128,7 @@ describe("itineraryHistory service", () => {
         TEST_USER_ID,
         "Test",
         "Test",
-        JSON.stringify({ days: [] }),
+        ITINERARY,
       );
 
       // Result should be an object, not null (unless there's an error)
@@ -139,13 +148,13 @@ describe("itineraryHistory service", () => {
         TEST_USER_ID,
         "First",
         "Summary 1",
-        JSON.stringify({ days: [] }),
+        ITINERARY,
       );
       await saveItinerary(
         TEST_USER_ID,
         "Second",
         "Summary 2",
-        JSON.stringify({ days: [] }),
+        ITINERARY,
       );
 
       const itineraries = await listItineraries(TEST_USER_ID);
@@ -164,7 +173,7 @@ describe("itineraryHistory service", () => {
         TEST_USER_ID,
         "User 1 prompt",
         "Summary",
-        JSON.stringify({ days: [] }),
+        ITINERARY,
       );
 
       const itineraries = await listItineraries("different-user");
@@ -187,12 +196,11 @@ describe("itineraryHistory service", () => {
 
   describe("getItinerary", () => {
     test("retrieves and decrypts a saved itinerary", async () => {
-      const itineraryJson = JSON.stringify({ days: [{ day: 1, title: "Test" }] });
       await saveItinerary(
         TEST_USER_ID,
         "Test prompt",
         "Test summary",
-        itineraryJson,
+        ITINERARY,
       );
 
       const itineraries = await listItineraries(TEST_USER_ID);
@@ -201,7 +209,7 @@ describe("itineraryHistory service", () => {
       assert.ok(result !== null);
       assert.equal(result?.prompt, "Test prompt");
       assert.equal(result?.summary, "Test summary");
-      assert.deepEqual(result?.itinerary, { days: [{ day: 1, title: "Test" }] });
+      assert.deepEqual(result?.itinerary, ITINERARY);
     });
 
     test("returns null for non-existent itinerary", async () => {
@@ -215,7 +223,7 @@ describe("itineraryHistory service", () => {
         TEST_USER_ID,
         "Test",
         "Test",
-        JSON.stringify({ days: [] }),
+        ITINERARY,
       );
 
       const itineraries = await listItineraries(TEST_USER_ID);
@@ -224,12 +232,11 @@ describe("itineraryHistory service", () => {
     });
 
     test("fails decryption with wrong user key", async () => {
-      const itineraryJson = JSON.stringify({ days: [] });
       await saveItinerary(
         TEST_USER_ID,
         "Test",
         "Test",
-        itineraryJson,
+        ITINERARY,
       );
 
       const itineraries = await listItineraries(TEST_USER_ID);
@@ -246,7 +253,7 @@ describe("itineraryHistory service", () => {
         TEST_USER_ID,
         "Test",
         "Test",
-        JSON.stringify({ days: [] }),
+        ITINERARY,
       );
 
       const itineraries = await listItineraries(TEST_USER_ID);
@@ -268,7 +275,7 @@ describe("itineraryHistory service", () => {
         TEST_USER_ID,
         "Test",
         "Test",
-        JSON.stringify({ days: [] }),
+        ITINERARY,
       );
 
       const itineraries = await listItineraries(TEST_USER_ID);
@@ -295,7 +302,7 @@ describe("itineraryHistory service", () => {
         TEST_USER_ID,
         "Test",
         "Test",
-        JSON.stringify({ days: [] }),
+        ITINERARY,
       );
 
       const itineraries = await listItineraries(TEST_USER_ID);

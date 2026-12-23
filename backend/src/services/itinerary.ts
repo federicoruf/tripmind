@@ -98,7 +98,7 @@ export async function generateItinerary(
       // is the fallback. requestId deduplicates saves across retries.
       try {
         const summary = historySummary(parsed.summary, promptOriginal);
-        await saveItinerary(userId, promptOriginal, summary, JSON.stringify(parsed.days), options?.requestId);
+        await saveItinerary(userId, promptOriginal, summary, parsed, options?.requestId);
       } catch (saveError) {
         logWarn("service:itinerary", "No se pudo guardar en historial", {
           error: saveError instanceof Error ? saveError.message : String(saveError),

@@ -7,6 +7,8 @@
 import { pool } from "../db";
 import { encryptText, decryptText } from "../utils/textCrypto";
 import { logStep, logError, logWarn } from "../utils/logger";
+import type { Itinerary } from "../schemas/itinerarySchema.zod";
+import { validateItinerary } from "../schemas/validateItinerary";
 import {
   MAX_ITINERARIES_PER_USER,
   ITINERARY_RETENTION_DAYS,
@@ -37,7 +39,7 @@ export interface ItineraryHistoryDetail {
   id: string;
   prompt: string;
   summary: string;
-  itinerary: any; // JSON del itinerario descifrado y parseado
+  itinerary: Itinerary;
   createdAt: Date;
   expiresAt: Date;
 }
@@ -56,8 +58,18 @@ function mapRow(row: any): ItineraryHistoryItem {
 }
 
 /**
+ * Rebuilds the itinerary from its decrypted JSON. Rows saved before SCRUM-20
+ * hold the bare array of days, and are not migrated. They were never checked
+ * against the schema, so they are not rejected here either.
+ */
+function parseStoredItinerary(json: string): Itinerary {
+  const stored = JSON.parse(json) as Itinerary | Itinerary["days"];
+  return Array.isArray(stored) ? { days: stored } : stored;
+}
+
+/**
  * Guarda un itinerario generado para un usuario.
- * - Valida que el JSON del itinerario sea valido
+ * - Validates the itinerary against the schema; an invalid one is not saved
  * - Cifra el JSON con la clave del usuario
  * - Aplica el limite de MAX_ITINERARIES_PER_USER
  * - Usa requestId para deduplicar: si ya existe un itinerario con el mismo requestId,
@@ -67,19 +79,30 @@ function mapRow(row: any): ItineraryHistoryItem {
  * @param userId - Auth0 subject claim
  * @param prompt - Prompt original del usuario
  * @param summary - Resumen generado (max 500 chars)
- * @param itineraryJson - JSON del itinerario validado
+ * @param itinerary - Generated itinerary, validated here before encrypting
  * @param requestId - UUID único por solicitud de generación (opcional). Si se proporciona,
  *                   se usa para deduplicar: solo un itinerario por requestId por usuario.
- * @returns El item guardado o null si no se pudo guardar (limite alcanzado)
+ * @returns The saved item, or null if it is invalid or could not be saved
  */
 export async function saveItinerary(
   userId: string,
   prompt: string,
   summary: string,
-  itineraryJson: string,
+  itinerary: Itinerary,
   requestId?: string,
 ): Promise<ItineraryHistoryItem | null> {
-  const encryptedItinerary = encryptText(itineraryJson, userId);
+  const validation = validateItinerary(itinerary);
+  if (!validation.success) {
+    // Only ids and counts: the itinerary content never reaches the log.
+    logWarn("services:itineraryHistory", "Itinerario no guardado: no cumple el esquema", {
+      userId,
+      requestId,
+      errores: validation.errors.length,
+    });
+    return null;
+  }
+
+  const encryptedItinerary = encryptText(JSON.stringify(validation.data), userId);
 
   // Transaccion para: insertar/actualizar + eliminar el mas viejo si supera el limite
   // Usamos SELECT FOR UPDATE para bloquear las filas del usuario y evitar races
@@ -266,7 +289,7 @@ export async function getItinerary(
 
   try {
     const decryptedJson = decryptText(row.itinerary_json, userId);
-    const itinerary = JSON.parse(decryptedJson);
+    const itinerary = parseStoredItinerary(decryptedJson);
 
     return {
       id: row.id,
