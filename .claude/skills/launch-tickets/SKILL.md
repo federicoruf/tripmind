@@ -136,3 +136,8 @@ unmet criteria, and test results. Then add:
 Keep the worktrees until I have reviewed the branches. When I ask for the PRs,
 open one draft PR per ticket and take the key from this run: `/create-pr` reads
 the key from the latest OpenSpec change, which is the wrong ticket here.
+
+In each PR (title, body, branch and commits) write only the key of its own
+ticket, and describe related work in words ("a separate ticket"). Jira links the
+PR to every key it finds, and an automation moves all linked tickets to In
+Review. After opening the PRs, check in Jira that only their tickets moved.
