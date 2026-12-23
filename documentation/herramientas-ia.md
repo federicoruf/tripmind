@@ -75,7 +75,7 @@ Hasta diciembre de 2026 el almacén era Chroma Cloud. El script temporal `copyCh
 2. **Validador:** lo revisa.
 3. **Arista condicional:** si es válido, termina. Si no lo es y quedan intentos (máximo 2), vuelve al planificador con los motivos del rechazo. Si se agotan los intentos, entrega el último resultado y lo marca como no validado del todo.
 
-Al final del grafo se actualiza la memoria del usuario, una sola vez y con el prompt original.
+La memoria del usuario se actualiza fuera del grafo, una sola vez y con el prompt original: la ruta SSE la lanza en segundo plano después de entregar el itinerario y cerrar la conexión.
 
 ## Extracción estructurada + tools
 
@@ -170,7 +170,7 @@ Usuario (React) ── prompt o foto ──▶ Backend Express (Auth0 JWT)
                                           │ válido
                                           ▼
                  Streaming SSE al navegador + historial (con el resumen del planificador)
-                 Actualización de la memoria del usuario
+                 Actualización de la memoria del usuario (en segundo plano, tras cerrar el SSE)
 
   Todo el recorrido queda trazado en Langfuse (OpenTelemetry).
 ```

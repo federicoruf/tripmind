@@ -90,13 +90,24 @@ let server: Server;
 let url: string;
 const realFetch = globalThis.fetch;
 
+/** Resolves once the stream is closed and any background memory update is done. */
 async function generate(): Promise<string> {
   const response = await realFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ prompt: PROMPT }),
   });
-  return response.text();
+  const stream = await response.text();
+  if (stream.includes("event: day\n")) await memoryUpdateLogged();
+  return stream;
+}
+
+async function memoryUpdateLogged(): Promise<void> {
+  const deadline = Date.now() + 3_000;
+  while (!timings().some(({ phase }) => phase === "memory-update")) {
+    assert.ok(Date.now() < deadline, "the memory update did not finish");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
 }
 
 before(async () => {
@@ -186,16 +197,17 @@ describe("generation phase timings", () => {
       ["trip-context", undefined],
       ["planner", 1],
       ["judge", 1],
-      ["memory-update", undefined],
       ["total", undefined],
+      ["memory-update", undefined],
     ]);
 
     const records = timings();
     for (const record of records) {
       assert.ok(record.durationMs >= MIN_DURATION_MS, `${record.phase}: ${record.durationMs} ms`);
     }
-    // The four phases run one after another.
-    assert.ok(records[4].durationMs >= 4 * MIN_DURATION_MS);
+    // The first three phases run one after another; the memory update runs in
+    // the background, after the total.
+    assert.ok(records[3].durationMs >= 3 * MIN_DURATION_MS);
 
     assert.match(records[0].requestId, /^[0-9a-f-]{36}$/);
     assert.equal(new Set(records.map((record) => record.requestId)).size, 1);
@@ -213,8 +225,8 @@ describe("generation phase timings", () => {
       ["judge", 1],
       ["planner", 2],
       ["judge", 2],
-      ["memory-update", undefined],
       ["total", undefined],
+      ["memory-update", undefined],
     ]);
     assert.equal(new Set(timings().map((record) => record.requestId)).size, 1);
   });
@@ -231,13 +243,13 @@ describe("generation phase timings", () => {
   describe("a phase that fails also logs its duration", () => {
     const modelFailure = () => new Error(`model down ${PROMPT}`);
 
-    // expected: the phases logged, ending with the total of the generation.
+    // expected: the phases logged, in order. The memory update follows the total.
     const cases: { name: string; fail: () => void; status: string; expected: string[] }[] = [
       {
         name: "trip context",
         fail: () => (replies.extraction = [modelFailure()]),
         status: "complete",
-        expected: ["trip-context", "planner", "judge", "memory-update", "total"],
+        expected: ["trip-context", "planner", "judge", "total", "memory-update"],
       },
       {
         name: "planner",
@@ -255,13 +267,13 @@ describe("generation phase timings", () => {
         name: "memory update, model call",
         fail: () => (replies.memory = [modelFailure()]),
         status: "complete",
-        expected: ["trip-context", "planner", "judge", "memory-update", "total"],
+        expected: ["trip-context", "planner", "judge", "total", "memory-update"],
       },
       {
         name: "memory update, reading the previous memory",
         fail: () => (memoryReadFails = true),
-        status: "failed",
-        expected: ["trip-context", "planner", "judge", "memory-update", "total"],
+        status: "complete",
+        expected: ["trip-context", "planner", "judge", "total", "memory-update"],
       },
     ];
 
